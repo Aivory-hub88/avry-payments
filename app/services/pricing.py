@@ -42,7 +42,9 @@ FIXED_PRICES_USD: Dict[str, int] = {
     # Snapshot + Blueprint + Roadmap together as the Complete Transformation
     # Package. The dashboard and the settings modal have advertised this
     # bundle since launch; it was not sellable, so every click on it 400'd.
-    "ai_fullstack": 299,
+    "ai_fullstack": 99,
+    # Same three deliverables with 1 month of Operational instead of Business.
+    "ai_starter": 79,
     "operational": 15,
     "business": 50,
 }
@@ -112,6 +114,7 @@ PRODUCT_NAMES: Dict[str, str] = {
     "ai_snapshot": "Business Operations Assessment",
     "ai_blueprint": "Transformation Blueprint",
     "ai_fullstack": "Complete Transformation Package",
+    "ai_starter": "Starter Transformation Package",
     "operational": "Operational Plan",
     "business": "Business Plan",
     "operational_annual": "Operational Plan (Annual)",

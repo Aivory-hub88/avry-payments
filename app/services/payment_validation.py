@@ -225,7 +225,7 @@ class PaymentValidationService:
             )
         
         # Check for one-time products
-        if product in ["ai_snapshot", "ai_blueprint", "ai_fullstack"]:
+        if product in ["ai_snapshot", "ai_blueprint", "ai_fullstack", "ai_starter"]:
             return await self._validate_one_time_product(user_id, product)
         
         # Check for credits
