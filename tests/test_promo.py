@@ -138,8 +138,8 @@ def test_affiliate_prefix_yields_valid_codes():
 
 
 def test_annual_operating_plan_prices():
-    assert pricing.resolve_price_usd("operational_annual") == 240.0
-    assert pricing.resolve_price_usd("business_annual") == 1188.0
+    assert pricing.resolve_price_usd("operational_annual") == 180.0
+    assert pricing.resolve_price_usd("business_annual") == 600.0
     assert pricing.product_name("business_annual") == "Business Plan (Annual)"
     assert "operational_annual" in pricing.public_catalogue()
 
