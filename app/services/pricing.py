@@ -28,7 +28,7 @@ class UnknownProduct(ValueError):
 #
 # Subscription ids follow the 2026 tier rebrand and are the SAME strings the
 # pricing page publishes and the identity service stores as a user's tier:
-# `operational` ($20) and `business` ($99). The pre-rebrand ids
+# `operational` ($15) and `business` ($50). The pre-rebrand ids
 # (foundation / pro / acceleration / intelligence) survive only as read
 # aliases below, so historical orders stay resolvable.
 #
@@ -43,8 +43,8 @@ FIXED_PRICES_USD: Dict[str, int] = {
     # Package. The dashboard and the settings modal have advertised this
     # bundle since launch; it was not sellable, so every click on it 400'd.
     "ai_fullstack": 299,
-    "operational": 20,
-    "business": 99,
+    "operational": 15,
+    "business": 50,
 }
 
 # Annual billing for the Operating Plan: twelve months paid up front, at the
@@ -61,7 +61,7 @@ for _annual, _monthly in ANNUAL_PRODUCTS.items():
 
 # Credit top-up packs, in USD, keyed by the credits granted.
 #
-# A credit is $0.004365 of LLM spend (CREDIT_COST_USD in avry-backend's
+# A credit is $0.00269 of LLM spend (CREDIT_COST_USD in avry-backend's
 # app/services/tiers.py; the bridge charges each agent turn by what OpenRouter
 # billed). Every pack keeps at least a 65% margin over that at peak DeepSeek
 # rates, after the ~3% gateway fee; the smallest pack sits at 70% and the
