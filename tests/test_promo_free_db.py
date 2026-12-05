@@ -63,7 +63,7 @@ def test_full_discount_grants_without_midtrans(env):
     with pytest.raises(HTTPException) as e:
         _charge("operational", "FREE-TEST", "u1")
     assert e.value.detail["promo_error"] == "already_used"
-    _charge("ai_snapshot", "FREE-TEST", "u2")
+    _charge("ai_starter", "FREE-TEST", "u2")
     with pytest.raises(HTTPException) as e:
         _charge("operational", "FREE-TEST", "u3")
     assert e.value.detail["promo_error"] == "exhausted"
