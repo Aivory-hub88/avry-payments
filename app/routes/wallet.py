@@ -1,6 +1,7 @@
 """
 Wallet Management API Routes
-Handles user wallet operations, topups, and payment card management.
+Handles user wallet operations and topups. Card details are never accepted here:
+the card form belongs to Midtrans.
 
 Authorisation rules
 -------------------
@@ -43,22 +44,6 @@ db_service = DatabaseService()
 # ============================================================================
 # Pydantic Models for Requests
 # ============================================================================
-
-class AddCardRequest(BaseModel):
-    """Request to add payment card"""
-    user_id: str = Field(..., description="User ID")
-    card_number: str = Field(..., description="Card number")
-    holder_name: str = Field(..., description="Cardholder name")
-    expiry_month: int = Field(..., ge=1, le=12, description="Expiry month")
-    expiry_year: int = Field(..., ge=2024, le=2050, description="Expiry year")
-    cvv: str = Field(..., description="Card CVV")
-    is_default: bool = Field(False, description="Set as default card")
-
-
-class SetDefaultCardRequest(BaseModel):
-    """Request to set default card"""
-    card_id: str = Field(..., description="Card ID")
-
 
 # ============================================================================
 # Wallet Information Endpoints
@@ -341,148 +326,5 @@ async def deduct_for_purchase(
                 requires_topup=True,
                 error=error,
             )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# ============================================================================
-# Payment Card Management
-# ============================================================================
-
-@router.post("/cards/add")
-async def add_payment_card(request: AddCardRequest, caller: dict = Depends(require_auth)):
-    """
-    Add a new payment card for wallet topup. A caller may only add their own.
-
-    Args:
-        request: Card details
-
-    Returns:
-        Saved card information
-    """
-    if not is_admin(caller):
-        request.user_id = caller_user_id(caller) or request.user_id
-    require_self_or_admin(caller, request.user_id)
-    try:
-        # In production, tokenize card with Midtrans
-        # For now, create a placeholder token
-        card_token = generate_id("card_token")
-        
-        success, card, error = wallet_service.save_payment_card(
-            user_id=request.user_id,
-            token=card_token,
-            brand=request.card_number[:1],  # Simplified - use actual BIN detection
-            last_four=request.card_number[-4:],
-            holder_name=request.holder_name,
-            expiry_month=request.expiry_month,
-            expiry_year=request.expiry_year,
-            is_default=request.is_default,
-        )
-        
-        if success:
-            return {
-                "success": True,
-                "card_id": card.card_id,
-                "brand": card.brand,
-                "lastFour": card.last_four,
-                "holderName": card.holder_name,
-                "isDefault": card.is_default,
-            }
-        else:
-            raise HTTPException(status_code=400, detail=error)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/{user_id}/cards")
-async def get_payment_cards(user_id: str, caller: dict = Depends(require_auth)):
-    """Get all saved payment cards for user. Callers may only read their own."""
-    require_self_or_admin(caller, user_id)
-    try:
-        cards = wallet_service.get_payment_cards(user_id)
-        
-        return {
-            "success": True,
-            "cards": [
-                {
-                    "card_id": c.card_id,
-                    "brand": c.brand,
-                    "lastFour": c.last_four,
-                    "holderName": c.holder_name,
-                    "expiryMonth": c.expiry_month,
-                    "expiryYear": c.expiry_year,
-                    "isDefault": c.is_default,
-                }
-                for c in cards
-            ],
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.put("/cards/{card_id}/default")
-async def set_default_card(card_id: str, caller: dict = Depends(require_auth)):
-    """Set a payment card as default. Callers may only touch their own cards."""
-    try:
-        # Get card
-        from app.database.db_service import DatabaseService
-        db_service = DatabaseService()
-        cards = db_service.load_all_json("payment_cards")
-        card = next((c for c in cards if c.get("card_id") == card_id), None)
-
-        if not card:
-            raise HTTPException(status_code=404, detail="Card not found")
-
-        user_id = card.get("user_id")
-        # Ownership is checked against the stored card, not against anything the
-        # caller supplied — the card id alone is not an authorisation.
-        require_self_or_admin(caller, user_id)
-
-        # Unset other defaults
-        for c in cards:
-            if c.get("user_id") == user_id and c.get("is_default"):
-                c["is_default"] = False
-                db_service.save_json("payment_cards", c.get("card_id"), c)
-        
-        # Set this as default
-        card["is_default"] = True
-        card["updated_at"] = datetime.utcnow().isoformat()
-        db_service.save_json("payment_cards", card_id, card)
-        
-        return {
-            "success": True,
-            "message": "Card set as default",
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.delete("/cards/{card_id}")
-async def delete_payment_card(card_id: str, caller: dict = Depends(require_auth)):
-    """Delete a payment card. Callers may only delete their own."""
-    try:
-        from app.database.db_service import DatabaseService
-
-        cards = DatabaseService().load_all_json("payment_cards")
-        card = next((c for c in cards if c.get("card_id") == card_id), None)
-        if not card:
-            raise HTTPException(status_code=404, detail="Card not found")
-        require_self_or_admin(caller, card.get("user_id"))
-
-        success, error = wallet_service.delete_card(card_id)
-        
-        if success:
-            return {
-                "success": True,
-                "message": "Card deleted successfully",
-            }
-        else:
-            raise HTTPException(status_code=400, detail=error)
-    except HTTPException:
-        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
