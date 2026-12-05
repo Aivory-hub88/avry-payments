@@ -6,8 +6,8 @@ Implements secure transaction handling and audit trail.
 import logging
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
-from decimal import Decimal
 
+from app.database import wallet_repo
 from app.database.db_service import DatabaseService
 from app.utils.id_generator import generate_id
 
@@ -40,34 +40,7 @@ class WalletService:
             Wallet object
         """
         try:
-            # Try to load existing wallet
-            wallets = db_service.load_all_json("wallets")
-            wallet_data = next((w for w in wallets if w.get("user_id") == user_id), None)
-            
-            if wallet_data:
-                return Wallet(**wallet_data)
-            
-            # Create new wallet
-            wallet = Wallet(
-                wallet_id=generate_id("wallet"),
-                user_id=user_id,
-                balance=0.0,
-                total_topup=0.0,
-                total_spent=0.0,
-                total_refunded=0.0,
-                currency="USD",
-                is_active=True,
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
-            )
-            
-            # Save wallet
-            wallet_dict = wallet.model_dump(mode='json')
-            db_service.save_json("wallets", wallet.wallet_id, wallet_dict)
-            logger.info(f"Created new wallet for user {user_id}: {wallet.wallet_id}")
-            
-            return wallet
-            
+            return wallet_repo.get_or_create(user_id)
         except Exception as e:
             logger.error(f"Error getting/creating wallet for user {user_id}: {str(e)}")
             raise
@@ -76,9 +49,7 @@ class WalletService:
     def get_wallet(user_id: str) -> Optional[Wallet]:
         """Get wallet for user"""
         try:
-            wallets = db_service.load_all_json("wallets")
-            wallet_data = next((w for w in wallets if w.get("user_id") == user_id), None)
-            return Wallet(**wallet_data) if wallet_data else None
+            return wallet_repo.get(user_id)
         except Exception as e:
             logger.error(f"Error loading wallet for user {user_id}: {str(e)}")
             return None
@@ -117,66 +88,21 @@ class WalletService:
             Tuple of (success, transaction, error_message)
         """
         try:
-            wallet = WalletService.get_or_create_wallet(user_id)
-            
-            # Calculate new balance
-            if transaction_type == TransactionType.TOPUP:
-                new_balance = wallet.balance + amount
-            elif transaction_type == TransactionType.PURCHASE:
-                if wallet.balance < amount:
-                    return False, None, "Insufficient wallet balance"
-                new_balance = wallet.balance - amount
-            elif transaction_type == TransactionType.REFUND:
-                new_balance = wallet.balance + amount
-            elif transaction_type == TransactionType.ADJUSTMENT:
-                new_balance = wallet.balance + amount  # Can be positive or negative
-            else:
-                return False, None, f"Unknown transaction type: {transaction_type}"
-
-            # Ensure non-negative balance for purchases
-            if new_balance < 0 and transaction_type == TransactionType.PURCHASE:
-                return False, None, "Transaction would result in negative balance"
-
-            # Create transaction record
-            transaction = WalletTransaction(
-                transaction_id=generate_id("txn"),
+            transaction, error = wallet_repo.apply(
                 user_id=user_id,
-                type=transaction_type,
+                transaction_type=transaction_type,
                 amount=amount,
-                balance_before=wallet.balance,
-                balance_after=new_balance,
                 description=description,
                 reference_id=reference_id,
-                status=TransactionStatus.COMPLETED,
-                created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow(),
                 metadata=metadata or {},
             )
-
-            # Update wallet
-            wallet.balance = new_balance
-            wallet.last_transaction_at = datetime.utcnow()
-            wallet.updated_at = datetime.utcnow()
-
-            # Update totals based on transaction type
-            if transaction_type == TransactionType.TOPUP:
-                wallet.total_topup += amount
-            elif transaction_type == TransactionType.PURCHASE:
-                wallet.total_spent += amount
-            elif transaction_type == TransactionType.REFUND:
-                wallet.total_refunded += amount
-
-            # Save both transaction and wallet
-            wallet_dict = wallet.model_dump(mode='json')
-            db_service.save_json("wallets", wallet.wallet_id, wallet_dict)
-            transaction_dict = transaction.model_dump(mode='json')
-            db_service.save_json("wallet_transactions", transaction.transaction_id, transaction_dict)
+            if transaction is None:
+                return False, None, error
 
             logger.info(
-                f"Transaction created - User: {user_id}, Type: {transaction_type}, "
-                f"Amount: {amount}, New Balance: {new_balance}"
+                f"Transaction recorded - User: {user_id}, Type: {transaction_type}, "
+                f"Amount: {transaction.amount}, New Balance: {transaction.balance_after}"
             )
-
             return True, transaction, ""
 
         except Exception as e:
@@ -296,13 +222,7 @@ class WalletService:
     def get_transaction_history(user_id: str, limit: int = 50) -> List[Dict]:
         """Get transaction history for user"""
         try:
-            transactions = db_service.load_all_json("wallet_transactions")
-            user_txns = [t for t in transactions if t.get("user_id") == user_id]
-            
-            # Sort by created_at descending
-            user_txns.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-            
-            return user_txns[:limit]
+            return wallet_repo.history(user_id, limit)
         except Exception as e:
             logger.error(f"Error loading transaction history for user {user_id}: {str(e)}")
             return []

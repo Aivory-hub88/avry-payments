@@ -11,3 +11,6 @@ dist/
 build/
 .DS_Store
 .hypothesis/
+
+# Runtime data: money records live in Postgres, never in git
+data/
