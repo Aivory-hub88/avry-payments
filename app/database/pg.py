@@ -183,6 +183,40 @@ ALTER TABLE billing.payment_orders
     DROP CONSTRAINT IF EXISTS payment_orders_amount_idr_check,
     ADD CONSTRAINT payment_orders_amount_idr_check
         CHECK (amount_idr IS NULL OR amount_idr >= 0);
+-- Wallet balances and their audit trail. These were JSON files inside the
+-- container, which every rebuild discarded.
+CREATE TABLE IF NOT EXISTS billing.wallets (
+    wallet_id           TEXT PRIMARY KEY,
+    user_id             TEXT NOT NULL UNIQUE,
+    balance             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    total_topup         NUMERIC(12,2) NOT NULL DEFAULT 0,
+    total_spent         NUMERIC(12,2) NOT NULL DEFAULT 0,
+    total_refunded      NUMERIC(12,2) NOT NULL DEFAULT 0,
+    currency            TEXT NOT NULL DEFAULT 'USD',
+    is_active           BOOLEAN NOT NULL DEFAULT true,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_transaction_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS billing.wallet_transactions (
+    transaction_id TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL,
+    type           TEXT NOT NULL,
+    amount         NUMERIC(12,2) NOT NULL,
+    balance_before NUMERIC(12,2) NOT NULL,
+    balance_after  NUMERIC(12,2) NOT NULL,
+    description    TEXT NOT NULL,
+    reference_id   TEXT,
+    status         TEXT NOT NULL DEFAULT 'completed',
+    metadata       JSONB,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS wallet_transactions_user_idx
+    ON billing.wallet_transactions (user_id, created_at DESC);
+-- One order can only ever credit a wallet once.
+CREATE UNIQUE INDEX IF NOT EXISTS wallet_transactions_topup_ref_idx
+    ON billing.wallet_transactions (reference_id) WHERE type = 'topup';
 """
 
 

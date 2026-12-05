@@ -110,7 +110,7 @@ def _apply_wallet_topup(
         from app.models.wallet import TransactionType
         from app.services.wallet_service import wallet_service
 
-        wallet_service.create_transaction(
+        success, _, error = wallet_service.create_transaction(
             user_id=user_id,
             transaction_type=TransactionType.TOPUP,
             amount=topup_usd,
@@ -121,5 +121,11 @@ def _apply_wallet_topup(
     except Exception as e:
         logger.error("Wallet top-up failed for order %s: %s", order_id, e)
         return False, f"wallet top-up failed: {e}"
+
+    # create_transaction reports failure by return value; ignoring it would mark
+    # a paid order as granted while the balance never moved.
+    if not success:
+        logger.error("Wallet top-up failed for order %s: %s", order_id, error)
+        return False, f"wallet top-up failed: {error}"
 
     return True, f"wallet credited ${topup_usd}"
