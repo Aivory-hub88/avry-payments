@@ -37,8 +37,6 @@ class UnknownProduct(ValueError):
 # checkout for it would charge an amount no customer was ever shown. Naming it
 # here again would silently reinstate that.
 FIXED_PRICES_USD: Dict[str, int] = {
-    "ai_snapshot": 79,
-    "ai_blueprint": 249,
     # Snapshot + Blueprint + Roadmap together as the Complete Transformation
     # Package. The dashboard and the settings modal have advertised this
     # bundle since launch; it was not sellable, so every click on it 400'd.
@@ -48,6 +46,12 @@ FIXED_PRICES_USD: Dict[str, int] = {
     "operational": 15,
     "business": 50,
 }
+
+# One-off products that were sold on their own before the two packages replaced
+# them. Not sellable: a new order for one is refused, including through its
+# legacy alias. Their names stay below so old orders still read correctly, and
+# avry-backend still grants them if Midtrans settles an order placed earlier.
+RETIRED_PRODUCTS = frozenset({"ai_snapshot", "ai_blueprint"})
 
 # Annual billing for the Operating Plan: twelve months paid up front, at the
 # monthly price times twelve (no annual discount). Derived rather than typed so

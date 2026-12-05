@@ -93,8 +93,18 @@ def test_wallet_topups_are_never_discountable():
 
 def test_resolve_charge_applies_discount():
     usd, idr = pricing.resolve_charge("business", 9.9)
-    assert usd == 89.1
-    assert idr == 89.1 * 16000
+    assert usd == 40.1
+    assert idr == round(40.1 * 16000)
+
+
+@pytest.mark.parametrize("product", ["ai_snapshot", "ai_blueprint", "ai_diagnostic"])
+def test_retired_products_are_not_sellable(product):
+    assert not pricing.is_sellable(product)
+    assert product not in pricing.public_catalogue()
+
+
+def test_retired_products_keep_their_names():
+    assert pricing.product_name("ai_blueprint") == "Transformation Blueprint"
 
 
 def test_resolve_charge_enforces_gateway_floor():
