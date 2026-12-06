@@ -36,7 +36,7 @@ class UnknownProduct(ValueError):
 # "Custom / Talk to Sales" and never publishes a figure, so a self-serve
 # checkout for it would charge an amount no customer was ever shown. Naming it
 # here again would silently reinstate that.
-FIXED_PRICES_USD: Dict[str, int] = {
+FIXED_PRICES_USD: Dict[str, float] = {
     # Snapshot + Blueprint + Roadmap together as the Complete Transformation
     # Package. The dashboard and the settings modal have advertised this
     # bundle since launch; it was not sellable, so every click on it 400'd.
@@ -64,6 +64,32 @@ ANNUAL_PRODUCTS: Dict[str, str] = {
 }
 for _annual, _monthly in ANNUAL_PRODUCTS.items():
     FIXED_PRICES_USD[_annual] = FIXED_PRICES_USD[_monthly] * ANNUAL_BILLING_MONTHS
+
+# Aivory Mail. Prices come from the Mail business plan: $15 per year buys a
+# tenant with MAIL_BASE_MAILBOXES mailboxes, and mailboxes are topped up per
+# year in bundles of 1 / 5 / 10. The assistant is one $5/month subscription for
+# the whole team (not per mailbox).
+#
+# avry-backend turns these ids into quota and expiry (`MAIL_PRODUCTS` in
+# routes/entitlements.py) and syncs them to avry-mail; keep the ids in step.
+# `mail_extra_1` is $0.50 -- the only sub-dollar price in the catalogue, so
+# amounts here are floats and IDR conversion is checked against Midtrans'
+# Rp 1.000 floor (see tests/test_mail_products.py).
+MAIL_BASE_MAILBOXES = 15
+MAIL_ANNUAL_PRODUCT = "mail_annual"
+MAIL_EXTRA_MAILBOXES: Dict[str, int] = {
+    "mail_extra_1": 1,
+    "mail_extra_5": 5,
+    "mail_extra_10": 10,
+}
+MAIL_ASSISTANT_PRODUCT = "mail_assistant"
+FIXED_PRICES_USD.update({
+    MAIL_ANNUAL_PRODUCT: 15.0,
+    "mail_extra_1": 0.5,
+    "mail_extra_5": 2.0,
+    "mail_extra_10": 5.0,
+    MAIL_ASSISTANT_PRODUCT: 5.0,
+})
 
 # Credit top-up packs, in USD, keyed by the credits granted.
 #
@@ -123,7 +149,22 @@ PRODUCT_NAMES: Dict[str, str] = {
     "business": "Business Plan",
     "operational_annual": "Operational Plan (Annual)",
     "business_annual": "Business Plan (Annual)",
+    "mail_annual": "Aivory Mail (Annual, 15 mailboxes)",
+    "mail_extra_1": "Aivory Mail +1 mailbox (Annual)",
+    "mail_extra_5": "Aivory Mail +5 mailboxes (Annual)",
+    "mail_extra_10": "Aivory Mail +10 mailboxes (Annual)",
+    "mail_assistant": "Aivory Mail Assistant (Monthly)",
 }
+
+
+def is_mail_product(product: str) -> bool:
+    """Whether `product` is one of the Aivory Mail SKUs."""
+    key = canonical_product(product)
+    return (
+        key == MAIL_ANNUAL_PRODUCT
+        or key == MAIL_ASSISTANT_PRODUCT
+        or key in MAIL_EXTRA_MAILBOXES
+    )
 
 
 def canonical_product(product: str) -> str:
