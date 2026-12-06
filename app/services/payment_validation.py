@@ -224,6 +224,31 @@ class PaymentValidationService:
                 payment_required=True
             )
         
+        # Aivory Mail SKUs: access means a settled order for that exact SKU.
+        # Quota and expiry live in avry-backend / avry-mail, not here; this only
+        # answers "has this user paid for it".
+        if pricing.is_mail_product(product):
+            user_mail = next(
+                (p for p in payments
+                 if p.get("user_id") == user_id
+                 and p.get("product") == product
+                 and p.get("status") == "paid"),
+                None,
+            )
+            if user_mail:
+                return ValidationResult(
+                    allowed=True,
+                    bypass=False,
+                    message=f"{product} access granted - payment verified",
+                    payment_required=False,
+                )
+            return ValidationResult(
+                allowed=False,
+                bypass=False,
+                message=f"Payment required: ${self._get_price(product):g} for {pricing.product_name(product)}",
+                payment_required=True,
+            )
+
         # Check for one-time products
         if product in ["ai_snapshot", "ai_blueprint", "ai_fullstack", "ai_starter"]:
             return await self._validate_one_time_product(user_id, product)
@@ -294,7 +319,7 @@ class PaymentValidationService:
             payment_required=True
         )
     
-    def _get_price(self, product: str) -> int:
+    def _get_price(self, product: str) -> float:
         """
         Get the price for any product, from the authoritative catalogue.
 
@@ -302,6 +327,8 @@ class PaymentValidationService:
         dict-lookup behaviour for unknown ids.
         """
         try:
-            return int(pricing.resolve_price_usd(product))
+            # Not int(): mail_extra_1 is $0.50 and must not read as $0.
+            price = pricing.resolve_price_usd(product)
+            return int(price) if float(price).is_integer() else price
         except pricing.UnknownProduct:
             return 0
