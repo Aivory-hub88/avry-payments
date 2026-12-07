@@ -114,6 +114,8 @@ class Settings(BaseSettings):
         "https://api.aivory.id",
         "https://aivory.uk",
         "https://www.aivory.uk",
+        # Aivory Mail sells itself: its checkout calls this API directly.
+        "https://mail.aivory.uk",
     ]
 
     def validate_midtrans_config(self) -> None:
