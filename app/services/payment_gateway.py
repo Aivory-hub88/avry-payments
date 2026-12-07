@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.config import settings
-from app.services import pricing
+from app.services import payment_method, pricing
 
 logger = logging.getLogger(__name__)
 
@@ -632,6 +632,7 @@ class MidtransPaymentService:
                 "fraud_status": result.get("fraud_status"),
                 "gross_amount": result.get("gross_amount"),
                 "status_code": result.get("status_code"),
+                "payment_detail": payment_method.detail_from_status(result),
             }
 
         except httpx.HTTPStatusError as e:
@@ -740,6 +741,8 @@ class MidtransPaymentService:
             "payment_type": status.get("payment_type"),
             "gateway_response": status,
         }
+        if status.get("payment_detail"):
+            common["payment_detail"] = status["payment_detail"]
 
         # --- Decide and apply, under the row lock ----------------------------
         with payment_repo.SettlementLock(order_id) as lock:

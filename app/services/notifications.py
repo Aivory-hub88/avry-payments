@@ -33,7 +33,7 @@ import httpx
 
 from app.config import settings
 from app.database import pg
-from app.services import pricing
+from app.services import payment_method, pricing
 
 logger = logging.getLogger(__name__)
 
@@ -564,6 +564,8 @@ async def _send_receipt(
             "order_id": order_id,
             "product_label": label,
             "payment_method": record_.get("payment_type") or "midtrans",
+            "payment_method_label": payment_method.label(record_),
+            "payment_method_detail": record_.get("payment_detail") or "",
             "amount_idr_formatted": _format_idr(amount_idr),
             "amount_usd": amount_usd,
             "paid_at": str(record_.get("created_at") or ""),
@@ -624,7 +626,9 @@ def _receipt_html(
     formal document, this is the notification.
     """
     created = record_.get("created_at") or ""
-    method = record_.get("payment_type") or "midtrans"
+    method = payment_method.label(record_)
+    if record_.get("payment_detail"):
+        method += f" ({record_['payment_detail']})"
     invoice_number = record_.get("invoice_number") or order_id
     cta = (
         f'<p style="margin:24px 0 0"><a href="{receipt_url}" '

@@ -478,12 +478,27 @@ async def create_midtrans_transaction(
             "list_amount_usd": list_usd,
             "status": "pending",
             "payment_method": "midtrans",
+            "payment_channel": _single_channel(request.enabled_payments),
             "is_mock": result.get("is_mock", False),
             "transaction_id": result.get("transaction_id"),
             "customer_email": request.customer_email,
         })
 
     return CreateTransactionResponse(**result)
+
+
+def _single_channel(channels: Optional[List[str]]) -> Optional[str]:
+    """
+    The one channel a checkout asked for, or None when Snap offers a choice.
+
+    A virtual-account group counts as one: whichever bank is picked, the
+    customer is paying by bank transfer.
+    """
+    names = {str(c).strip().lower() for c in channels or []}
+    if names & set(midtrans_service.CHANNEL_GROUPS) and len(names) == 1:
+        return "bank_transfer"
+    resolved = midtrans_service.normalise_channels(list(names))
+    return resolved[0] if len(resolved) == 1 else None
 
 
 @router.post("/midtrans/charge", response_model=ChargeResponse)
@@ -555,6 +570,7 @@ async def charge_midtrans(
             # that says "pending" here can still settle minutes later.
             "status": "pending",
             "payment_method": "midtrans",
+            "payment_channel": _single_channel([request.channel]),
             "is_mock": result.get("is_mock", False),
             "transaction_id": result.get("transaction_id"),
             "customer_email": request.customer_email,

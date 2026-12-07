@@ -32,7 +32,7 @@ _COLUMNS = (
     "status, payment_method, payment_type, transaction_status, fraud_status, "
     "midtrans_transaction_id, customer_email, is_mock, granted_at, grant_detail, "
     "grant_error, created_at, updated_at, invoice_number, "
-    "promo_code, discount_usd, list_amount_usd"
+    "promo_code, discount_usd, list_amount_usd, payment_channel, payment_detail"
 )
 
 # Columns an admin may sort by. Whitelisted rather than interpolated, so a
@@ -83,6 +83,8 @@ def _row_to_record(row: Tuple) -> Dict[str, Any]:
         "list_amount_usd": float(row[23]) if row[23] is not None else (
             float(row[4]) if row[4] is not None else 0.0
         ),
+        "payment_channel": row[24],
+        "payment_detail": row[25],
     }
 
 
@@ -132,8 +134,9 @@ def create(record: Dict[str, Any]) -> Dict[str, Any]:
             INSERT INTO billing.payment_orders
                 (order_id, payment_id, user_id, product, amount_usd, amount_idr,
                  usd_idr_rate, status, payment_method, midtrans_transaction_id,
-                 customer_email, is_mock, promo_code, discount_usd, list_amount_usd)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 customer_email, is_mock, promo_code, discount_usd, list_amount_usd,
+                 payment_channel)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING """ + _COLUMNS,
             (
                 record["order_id"],
@@ -151,6 +154,7 @@ def create(record: Dict[str, Any]) -> Dict[str, Any]:
                 code,
                 record.get("discount_usd", 0) or 0,
                 record.get("list_amount_usd"),
+                record.get("payment_channel"),
             ),
         )
         return _row_to_record(cur.fetchone())
@@ -203,7 +207,7 @@ class SettlementLock:
         allowed = {
             "status", "payment_type", "transaction_status", "fraud_status",
             "midtrans_transaction_id", "granted_at", "grant_detail",
-            "grant_error", "gateway_response", "invoice_number",
+            "grant_error", "gateway_response", "invoice_number", "payment_detail",
         }
         sets, values = [], []
         for key, value in fields.items():
