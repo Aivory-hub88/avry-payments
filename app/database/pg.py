@@ -183,6 +183,12 @@ ALTER TABLE billing.payment_orders
     DROP CONSTRAINT IF EXISTS payment_orders_amount_idr_check,
     ADD CONSTRAINT payment_orders_amount_idr_check
         CHECK (amount_idr IS NULL OR amount_idr >= 0);
+-- What the customer chose at checkout, and the card, wallet or bank Midtrans
+-- reported for it. Both are printed on the receipt.
+ALTER TABLE billing.payment_orders
+    ADD COLUMN IF NOT EXISTS payment_channel TEXT,
+    ADD COLUMN IF NOT EXISTS payment_detail  TEXT;
+
 -- Wallet balances and their audit trail. These were JSON files inside the
 -- container, which every rebuild discarded.
 CREATE TABLE IF NOT EXISTS billing.wallets (

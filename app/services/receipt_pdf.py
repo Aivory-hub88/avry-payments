@@ -17,6 +17,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from app.config import settings
+from app.services import payment_method
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,10 @@ def render(record: Dict[str, Any], product_label: str) -> Optional[bytes]:
     invoice = str(record.get("invoice_number") or order_id)
     amount_usd = float(record.get("amount") or 0)
     amount_idr = record.get("amount_idr")
-    method = str(record.get("payment_type") or "midtrans")
+    method = payment_method.label(record)
+    if record.get("payment_detail"):
+        # The PDF's core font has no bullet glyph.
+        method += f" - {record['payment_detail'].replace('•', '*')}"
     email = str(record.get("customer_email") or "")
     created = str(record.get("created_at") or "")[:19].replace("T", " ")
 
