@@ -17,9 +17,11 @@ Nothing a client sends about money is trusted:
   record), because Midtrans retries notifications until it gets a 200.
 """
 
+import asyncio
 import base64
 import hashlib
 import logging
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -662,7 +664,39 @@ class MidtransPaymentService:
             return False
         return True
 
+    # One asyncio lock per order, shared by the webhook and the browser confirm
+    # call. SettlementLock waits on Postgres synchronously, so if a second
+    # attempt reached it while the first was suspended on the entitlement HTTP
+    # call, the whole event loop would block and the first could never resume.
+    # Queueing here instead lets the waiter yield to the loop.
+    _order_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = (
+        weakref.WeakValueDictionary()
+    )
+
+    @classmethod
+    def _order_lock(cls, order_id: str) -> asyncio.Lock:
+        lock = cls._order_locks.get(order_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            cls._order_locks[order_id] = lock
+        return lock
+
     async def settle_order(
+        self, order_id: str, expected_user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Settle `order_id`, one attempt at a time per order (see _order_lock)."""
+        from app.database import payment_repo
+
+        async with self._order_lock(order_id):
+            try:
+                return await self._settle_order_locked(order_id, expected_user_id)
+            except payment_repo.SettlementBusy:
+                # Another container holds the row lock; transient, so the caller
+                # (or Midtrans' own retry) simply tries again.
+                logger.warning("Settlement for %s busy elsewhere; retry later", order_id)
+                return {"success": False, "error": "Settlement in progress, retry"}
+
+    async def _settle_order_locked(
         self, order_id: str, expected_user_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """

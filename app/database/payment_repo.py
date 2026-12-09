@@ -171,6 +171,16 @@ def find_by_order_id(order_id: str) -> Optional[Dict[str, Any]]:
     return _row_to_record(row) if row else None
 
 
+class SettlementBusy(Exception):
+    """Another settlement holds this order's row lock; retry shortly."""
+
+
+# How long to wait for another process's lock before giving up. Kept short on
+# purpose: __enter__ blocks the calling thread, and a stuck wait must surface as
+# a retryable error rather than freeze the service.
+LOCK_WAIT_SECONDS = 8
+
+
 class SettlementLock:
     """
     A held row lock on one order, for the duration of a settlement attempt.
@@ -187,16 +197,27 @@ class SettlementLock:
         self.record: Optional[Dict[str, Any]] = None
 
     def __enter__(self) -> "SettlementLock":
+        import psycopg2.errors
+
         self._conn = pg.connect()
-        pg.ensure_schema(self._conn)
-        cur = self._conn.cursor()
-        cur.execute(
-            f"SELECT {_COLUMNS} FROM billing.payment_orders "
-            "WHERE order_id = %s FOR UPDATE",
-            (self.order_id,),
-        )
-        row = cur.fetchone()
-        cur.close()
+        try:
+            pg.ensure_schema(self._conn)
+            cur = self._conn.cursor()
+            cur.execute(f"SET lock_timeout = '{int(LOCK_WAIT_SECONDS * 1000)}ms'")
+            cur.execute(
+                f"SELECT {_COLUMNS} FROM billing.payment_orders "
+                "WHERE order_id = %s FOR UPDATE",
+                (self.order_id,),
+            )
+            row = cur.fetchone()
+            cur.close()
+        except psycopg2.errors.LockNotAvailable as e:
+            self._conn.rollback()
+            self._conn.close()
+            raise SettlementBusy(self.order_id) from e
+        except Exception:
+            self._conn.close()
+            raise
         self.record = _row_to_record(row) if row else None
         return self
 
