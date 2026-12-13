@@ -72,9 +72,8 @@ for _annual, _monthly in ANNUAL_PRODUCTS.items():
 #
 # avry-backend turns these ids into quota and expiry (`MAIL_PRODUCTS` in
 # routes/entitlements.py) and syncs them to avry-mail; keep the ids in step.
-# `mail_extra_1` is $0.50 -- the only sub-dollar price in the catalogue, so
-# amounts here are floats and IDR conversion is checked against Midtrans'
-# Rp 1.000 floor (see tests/test_mail_products.py).
+# Extra mailboxes are $1 each per year in every bundle size. Amounts here are
+# floats and IDR conversion is checked against Midtrans' Rp 1.000 floor (see tests/test_mail_products.py).
 MAIL_BASE_MAILBOXES = 15
 MAIL_ANNUAL_PRODUCT = "mail_annual"
 MAIL_EXTRA_MAILBOXES: Dict[str, int] = {
@@ -85,9 +84,9 @@ MAIL_EXTRA_MAILBOXES: Dict[str, int] = {
 MAIL_ASSISTANT_PRODUCT = "mail_assistant"
 FIXED_PRICES_USD.update({
     MAIL_ANNUAL_PRODUCT: 15.0,
-    "mail_extra_1": 0.5,
-    "mail_extra_5": 2.0,
-    "mail_extra_10": 5.0,
+    "mail_extra_1": 1.0,
+    "mail_extra_5": 5.0,
+    "mail_extra_10": 10.0,
     MAIL_ASSISTANT_PRODUCT: 5.0,
 })
 
