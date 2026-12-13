@@ -327,7 +327,7 @@ class PaymentValidationService:
         dict-lookup behaviour for unknown ids.
         """
         try:
-            # Not int(): mail_extra_1 is $0.50 and must not read as $0.
+            # Not int(): a fractional price must not be truncated.
             price = pricing.resolve_price_usd(product)
             return int(price) if float(price).is_integer() else price
         except pricing.UnknownProduct:

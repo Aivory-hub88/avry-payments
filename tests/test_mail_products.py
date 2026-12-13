@@ -8,9 +8,9 @@ from app.services.payment_validation import PaymentValidationService
 
 MAIL_PRICES = {
     "mail_annual": 15.0,
-    "mail_extra_1": 0.5,
-    "mail_extra_5": 2.0,
-    "mail_extra_10": 5.0,
+    "mail_extra_1": 1.0,
+    "mail_extra_5": 5.0,
+    "mail_extra_10": 10.0,
     "mail_assistant": 5.0,
 }
 
@@ -45,34 +45,34 @@ def test_extra_mailbox_table_matches_catalogue():
     assert pricing.MAIL_BASE_MAILBOXES == 15
 
 
-def test_fifty_cents_clears_midtrans_floor_at_current_rate(monkeypatch):
+def test_one_dollar_clears_midtrans_floor_at_current_rate(monkeypatch):
     # Real-world-ish rate (1 USD = 18,271 IDR, incl. margin, per the cached rate).
     monkeypatch.setattr(fx, "current_rate", lambda: 18271)
-    assert pricing.resolve_gross_amount_idr("mail_extra_1") == 9136  # round(9135.5)
+    assert pricing.resolve_gross_amount_idr("mail_extra_1") == 18271
     usd, idr = pricing.resolve_charge("mail_extra_1")
-    assert (usd, idr) == (0.5, 9136)
+    assert (usd, idr) == (1.0, 18271)
 
 
 def test_floor_is_enforced_if_rate_collapses(monkeypatch):
-    monkeypatch.setattr(fx, "current_rate", lambda: 1500)
+    monkeypatch.setattr(fx, "current_rate", lambda: 900)
     with pytest.raises(pricing.UnknownProduct):
         pricing.resolve_gross_amount_idr("mail_extra_1")
 
 
 def test_floor_holds_even_at_fx_sanity_band_minimum(monkeypatch):
-    # The lowest rate fx will ever accept still leaves $0.50 above Rp 1.000.
+    # The lowest rate fx will ever accept still leaves $1 above Rp 1.000.
     monkeypatch.setattr(fx, "current_rate", lambda: fx.MIN_PLAUSIBLE_RATE)
     assert pricing.resolve_gross_amount_idr("mail_extra_1") >= pricing.MIN_GROSS_AMOUNT_IDR
 
 
 def test_promo_on_cheapest_sku_still_respects_floor(monkeypatch):
     monkeypatch.setattr(fx, "current_rate", lambda: 18271)
-    # 50% off $0.50 = $0.25 = Rp 4,568: still chargeable.
-    assert pricing.resolve_charge("mail_extra_1", discount_usd=0.25) == (0.25, 4568)
-    # 99.9% off leaves $0.0005 -> rounds to $0.00 -> refused unless free allowed.
+    # 75% off $1 = $0.25 = Rp 4,568: still chargeable.
+    assert pricing.resolve_charge("mail_extra_1", discount_usd=0.75) == (0.25, 4568)
+    # 99.9% off leaves $0.001 -> rounds to $0.00 -> refused unless free allowed.
     with pytest.raises(pricing.UnknownProduct):
-        pricing.resolve_charge("mail_extra_1", discount_usd=0.499)
-    assert pricing.resolve_charge("mail_extra_1", discount_usd=0.5, allow_free=True) == (0.0, 0)
+        pricing.resolve_charge("mail_extra_1", discount_usd=0.999)
+    assert pricing.resolve_charge("mail_extra_1", discount_usd=1.0, allow_free=True) == (0.0, 0)
 
 
 def test_percent_promo_keeps_cents():
@@ -94,16 +94,16 @@ def test_validate_access_requires_a_paid_row(monkeypatch):
     assert not _run(svc.validate_access("u2", "mail_annual")).allowed
 
 
-def test_payment_required_message_shows_fifty_cents(monkeypatch):
+def test_payment_required_message_shows_price(monkeypatch):
     from app.services import payment_validation as pv
     monkeypatch.setattr(pv.db, "load_all_json", lambda name: [])
     res = _run(PaymentValidationService().validate_access("u1", "mail_extra_1"))
     assert not res.allowed and res.payment_required
-    assert "$0.5" in res.message and "$0 " not in res.message
+    assert "$1" in res.message and "$0 " not in res.message
 
 
 def test_get_price_does_not_truncate_fractions():
     svc = PaymentValidationService()
-    assert svc._get_price("mail_extra_1") == 0.5
+    assert svc._get_price("mail_extra_1") == 1
     assert svc._get_price("operational") == int(pricing.FIXED_PRICES_USD["operational"])
     assert svc._get_price("nope") == 0
