@@ -76,17 +76,28 @@ for _annual, _monthly in ANNUAL_PRODUCTS.items():
 # floats and IDR conversion is checked against Midtrans' Rp 1.000 floor (see tests/test_mail_products.py).
 MAIL_BASE_MAILBOXES = 15
 MAIL_ANNUAL_PRODUCT = "mail_annual"
+MAIL_PLAN_MAILBOXES: Dict[str, int] = {
+    "mail_annual_5": 5,
+    "mail_annual_10": 10,
+    "mail_annual": 15,
+}
 MAIL_EXTRA_MAILBOXES: Dict[str, int] = {
     "mail_extra_1": 1,
     "mail_extra_5": 5,
     "mail_extra_10": 10,
 }
+MAIL_STORAGE_PACKS: Dict[str, int] = {
+    "mail_storage_50": 50,
+}
 MAIL_ASSISTANT_PRODUCT = "mail_assistant"
 FIXED_PRICES_USD.update({
+    "mail_annual_5": 7.0,
+    "mail_annual_10": 11.0,
     MAIL_ANNUAL_PRODUCT: 15.0,
     "mail_extra_1": 1.0,
     "mail_extra_5": 5.0,
-    "mail_extra_10": 10.0,
+    "mail_extra_10": 9.0,
+    "mail_storage_50": 12.0,
     MAIL_ASSISTANT_PRODUCT: 5.0,
 })
 
@@ -148,10 +159,13 @@ PRODUCT_NAMES: Dict[str, str] = {
     "business": "Business Plan",
     "operational_annual": "Operational Plan (Annual)",
     "business_annual": "Business Plan (Annual)",
+    "mail_annual_5": "Aivory Mail (Annual, 5 mailboxes)",
+    "mail_annual_10": "Aivory Mail (Annual, 10 mailboxes)",
     "mail_annual": "Aivory Mail (Annual, 15 mailboxes)",
     "mail_extra_1": "Aivory Mail +1 mailbox (Annual)",
     "mail_extra_5": "Aivory Mail +5 mailboxes (Annual)",
     "mail_extra_10": "Aivory Mail +10 mailboxes (Annual)",
+    "mail_storage_50": "Aivory Mail +50 GB storage (Annual)",
     "mail_assistant": "Aivory Mail Assistant (Monthly)",
 }
 
@@ -160,9 +174,10 @@ def is_mail_product(product: str) -> bool:
     """Whether `product` is one of the Aivory Mail SKUs."""
     key = canonical_product(product)
     return (
-        key == MAIL_ANNUAL_PRODUCT
+        key in MAIL_PLAN_MAILBOXES
         or key == MAIL_ASSISTANT_PRODUCT
         or key in MAIL_EXTRA_MAILBOXES
+        or key in MAIL_STORAGE_PACKS
     )
 
 
