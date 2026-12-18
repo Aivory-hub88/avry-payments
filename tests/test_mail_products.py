@@ -7,10 +7,12 @@ from app.services import fx, pricing, promo
 from app.services.payment_validation import PaymentValidationService
 
 MAIL_PRICES = {
+    "mail_annual_5": 7.0,
+    "mail_annual_10": 11.0,
     "mail_annual": 15.0,
     "mail_extra_1": 1.0,
     "mail_extra_5": 5.0,
-    "mail_extra_10": 10.0,
+    "mail_extra_10": 9.0,
     "mail_assistant": 5.0,
 }
 
