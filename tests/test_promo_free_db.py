@@ -76,7 +76,7 @@ def test_edit_dates_and_limits(env):
     soon = datetime.now(timezone.utc) + timedelta(days=7)
     out = asyncio.run(routes.update_code(
         "free-test", routes.UpdateRequest(expires_at=soon, max_customers=10), ADMIN))
-    assert out["max_customers"] == 10 and out["expires_at"].startswith(soon.date().isoformat())
+    assert out["max_customers"] == 10 and datetime.fromisoformat(out["expires_at"]) == soon
 
     # Fields not sent are untouched; an explicit null clears the end date.
     out = asyncio.run(routes.update_code("FREE-TEST", routes.UpdateRequest(expires_at=None), ADMIN))

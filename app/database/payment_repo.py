@@ -229,6 +229,7 @@ class SettlementLock:
             "status", "payment_type", "transaction_status", "fraud_status",
             "midtrans_transaction_id", "granted_at", "grant_detail",
             "grant_error", "gateway_response", "invoice_number", "payment_detail",
+            "refunded_idr",
         }
         sets, values = [], []
         for key, value in fields.items():

@@ -132,6 +132,9 @@ ALTER TABLE billing.payment_orders
     ADD COLUMN IF NOT EXISTS promo_code      TEXT,
     ADD COLUMN IF NOT EXISTS discount_usd    NUMERIC(12,2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS list_amount_usd NUMERIC(12,2);
+-- Rupiah given back through Midtrans (refund or chargeback) after settlement.
+ALTER TABLE billing.payment_orders
+    ADD COLUMN IF NOT EXISTS refunded_idr BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS payment_orders_promo_idx
     ON billing.payment_orders (promo_code)
     WHERE promo_code IS NOT NULL;
@@ -278,6 +281,22 @@ ALTER TABLE billing.promo_codes
 CREATE INDEX IF NOT EXISTS promo_codes_partner_affiliate_idx
     ON billing.promo_codes (partner_affiliate_id)
     WHERE partner_affiliate_id IS NOT NULL;
+
+-- Commission paid out to a distributor company, one row per month ('YYYY-MM',
+-- Jakarta time). What is owed is derived from payment_orders; only what was
+-- actually paid is stored, at the amount it was paid.
+CREATE TABLE IF NOT EXISTS billing.partner_payouts (
+    company_name  TEXT NOT NULL,
+    month         TEXT NOT NULL CHECK (month ~ '^\\d{4}-\\d{2}$'),
+    amount_usd    NUMERIC(12,2) NOT NULL CHECK (amount_usd > 0),
+    amount_idr    BIGINT NOT NULL,
+    note          TEXT,
+    paid_by       TEXT,
+    paid_by_email TEXT,
+    paid_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS partner_payouts_month_idx
+    ON billing.partner_payouts (lower(company_name), month);
 """
 
 

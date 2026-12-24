@@ -258,3 +258,108 @@ def test_admins_see_every_distributors_affiliates(db):
     # A distributor gets neither the full list nor anyone else's rows.
     assert one.get(f"{API}/admin/affiliates").status_code == 403
     assert [r["name"] for r in one.get(f"{API}/overview").json()["affiliates"]] == ["Budi Santoso"]
+
+
+# ── Commission ───────────────────────────────────────────────────────────────
+
+def _order(db, order_id, user, amount, code=None, months_ago=0, product="full_stack", **over):
+    row = {"status": "paid", "is_mock": False, "refunded_idr": 0, **over}
+    with db.cursor() as cur:
+        cur.execute(
+            "INSERT INTO billing.payment_orders (order_id, payment_id, user_id, product, amount_usd, "
+            "amount_idr, promo_code, status, is_mock, refunded_idr, granted_at) VALUES "
+            "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s = 'paid' THEN "
+            "date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'UTC' + interval '10 days' - make_interval(months => %s) END)",
+            (order_id, f"p-{order_id}", user, product, amount, int(amount * 16000), code,
+             row["status"], row["is_mock"], row["refunded_idr"], row["status"], months_ago),
+        )
+
+
+@pytest.fixture()
+def codes(db):
+    with db.cursor() as cur:
+        cur.execute("TRUNCATE billing.partner_payouts")
+    nusa = _create(_partner("p1"), _pin()["pin"]).json()["affiliate"]
+    jaya = _create(_partner("p3"), _pin(partner_id="p3")["pin"], "Citra Lestari").json()["affiliate"]
+    return nusa["code"], jaya["code"]
+
+
+def _month(client, back=0):
+    return client.get(f"{API}/commission").json()["months"][back]
+
+
+def test_commission_is_scoped_and_ignores_money_not_received(db, codes):
+    nusa, jaya = codes
+    _order(db, "a", "c1", 100, nusa, 1)
+    _order(db, "b", "c2", 100, nusa, 1, refunded_idr=1600000)
+    _order(db, "c", "c3", 100, nusa, 1, refunded_idr=400000)
+    _order(db, "d", "c4", 100, nusa, 1, is_mock=True)
+    _order(db, "e", "c5", 100, nusa, 1, status="pending")
+    _order(db, "f", "c6", 300, jaya, 1)
+
+    months = _partner("p1").get(f"{API}/commission").json()["months"]
+    assert [m["closed"] for m in months] == [False, True]
+    assert months[0]["commission_usd"] == 0
+    last = months[1]
+    assert (last["tier"], last["new_customers"]) == ("Starter", 2)
+    assert (last["sales_usd"], last["commission_usd"], last["commission_idr"]) == (175.0, 17.5, 280000)
+    assert [a["name"] for a in last["affiliates"]] == ["Budi Santoso"]
+    # Another login of the same company sees the same; another company does not.
+    assert _month(_partner("p2"), 1) == last
+    assert _month(_partner("p3"), 1)["commission_usd"] == 30.0
+    assert _partner("u1").get(f"{API}/commission").status_code == 403
+    assert _partner("p1").get(f"{API}/admin/commission").status_code == 403
+
+
+def test_payout_is_recorded_once_at_the_amount_shown(db, codes):
+    nusa, _ = codes
+    _order(db, "a", "c1", 100, nusa, 1)
+    _order(db, "b", "c2", 100, nusa, 0)
+    admin = _client(ADMIN)
+    rows = {d["company_name"]: d["months"] for d in admin.get(f"{API}/admin/commission").json()["distributors"]}
+    this, last = rows["PT Nusantara"]
+
+    def pay(month, amount, who=admin):
+        return who.post(f"{API}/admin/commission/payouts", json={
+            "company_name": "pt nusantara", "month": month, "amount_usd": amount, "note": "BCA 123"})
+
+    assert pay(last["month"], 10, _partner("p1")).status_code == 403
+    assert pay(this["month"], 10).json()["detail"]["reason"] == "month_open"
+    assert pay(last["month"], 11).json()["detail"]["reason"] == "amount_changed"
+    assert pay("2020-01", 10).json()["detail"]["reason"] == "nothing_due"
+    assert pay(last["month"], 10).status_code == 200
+    assert pay(last["month"], 10).json()["detail"]["reason"] == "already_paid"
+
+    seen = _month(_partner("p1"), 1)["payout"]
+    assert seen["amount_usd"] == 10.0 and "note" not in seen and "paid_by_email" not in seen
+    # A refund after the payout changes what was earned, not what was paid.
+    with db.cursor() as cur:
+        cur.execute("UPDATE billing.payment_orders SET refunded_idr = amount_idr WHERE order_id = 'a'")
+    late = _month(_partner("p1"), 1)
+    assert late["commission_usd"] == 0 and late["payout"]["amount_usd"] == 10.0
+
+    undo = {"company_name": "PT Nusantara", "month": last["month"]}
+    assert admin.post(f"{API}/admin/commission/payouts/undo", json=undo).status_code == 200
+    assert admin.post(f"{API}/admin/commission/payouts/undo", json=undo).status_code == 404
+
+
+@pytest.mark.parametrize("state,amount,expected", [
+    ("refund", "160000.00", 160000), ("partial_refund", "40000.00", 40000),
+    ("chargeback", None, 160000), ("partial_chargeback", None, 160000), ("settlement", None, 0),
+])
+def test_refund_notification_reaches_the_ledger(db, codes, monkeypatch, state, amount, expected):
+    import asyncio
+
+    from app.services.payment_gateway import midtrans_service as svc
+
+    _order(db, "a", "c1", 10, codes[0], 1)
+
+    async def status(order_id):
+        return {"success": True, "transaction_status": state, "refund_amount": amount}
+
+    monkeypatch.setattr(svc, "get_transaction_status", status)
+    r = asyncio.run(svc.handle_webhook({"order_id": "a", "transaction_status": "refund"}))
+    assert r["success"]
+    with db.cursor() as cur:
+        cur.execute("SELECT refunded_idr, status FROM billing.payment_orders WHERE order_id = 'a'")
+        assert cur.fetchone() == (expected, "paid")
