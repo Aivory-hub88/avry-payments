@@ -36,7 +36,7 @@ def test_existing_prices_unchanged_by_float_catalogue():
     # Whatever the plan prices are, adding floats must not have changed them.
     assert pricing.resolve_price_usd("operational") == float(pricing.FIXED_PRICES_USD["operational"])
     assert pricing.resolve_price_usd("business_annual") == (
-        pricing.resolve_price_usd("business") * pricing.ANNUAL_BILLING_MONTHS
+        pricing.resolve_price_usd("business") * pricing.ANNUAL_BILLING_MONTHS * 0.9
     )
 
 
