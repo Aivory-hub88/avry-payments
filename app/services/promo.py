@@ -213,17 +213,19 @@ def affiliate_prefix(name: Optional[str], company: Optional[str]) -> str:
     return ""
 
 
-def affiliate_initials(name: Optional[str]) -> str:
+def _letters(value: Optional[str]) -> str:
+    plain = unicodedata.normalize("NFKD", value or "").encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Z]", "", plain.upper())
+
+
+def affiliate_initials(first_name: Optional[str], last_name: Optional[str]) -> str:
     """
-    A three-letter prefix for a distributor's affiliate, short enough to read
-    out: the initials, topped up from the end of the last word. "Budi Santoso"
-    -> "BSO", "Andi Putra Wijaya" -> "APW", "Budi" -> "BDI". Two people can
-    share one; the random part of the code is what tells them apart.
+    The three-letter prefix of a distributor affiliate's code: the first letter
+    of the first name, then the first and last letters of the last name. "Budi",
+    "Santoso" -> "BSO". Returns "" if the names lack the letters for it. Two
+    people can share one; the random part of the code tells them apart.
     """
-    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
-    words = re.findall(r"[A-Z0-9]+", re.sub(r"['’]", "", plain.upper()))
-    if not words:
+    first, last = _letters(first_name), _letters(last_name)
+    if not first or len(last) < 2:
         return ""
-    initials = "".join(w[0] for w in words)[:3]
-    missing = 3 - len(initials)
-    return initials + (words[-1][1:][-missing:] if missing else "")
+    return first[0] + last[0] + last[-1]

@@ -252,8 +252,8 @@ def check_pin(company_name: str, pin: str) -> str:
 
 # ── Affiliates ───────────────────────────────────────────────────────────────
 
-def create_affiliate(pin_id: str, account: Dict[str, str], name: str,
-                     email: Optional[str], phone: Optional[str]) -> str:
+def create_affiliate(pin_id: str, account: Dict[str, str], first_name: str,
+                     last_name: str, email: str, phone: str) -> str:
     """
     Create an affiliate and their dedicated code in one transaction. The PIN row
     stays locked while the quota is counted, so two requests cannot both take
@@ -263,7 +263,8 @@ def create_affiliate(pin_id: str, account: Dict[str, str], name: str,
 
     company = promo_repo.canonical_affiliate("affiliate_company", account["company_name"])
     affiliate_id = uuid.uuid4().hex
-    prefix = promo.affiliate_initials(name)
+    name = f"{first_name} {last_name}"
+    prefix = promo.affiliate_initials(first_name, last_name)
     with pg.cursor() as cur:
         cur.execute(
             f"SELECT {_PIN_COLUMNS} FROM billing.partner_pins WHERE id = %s FOR UPDATE",
@@ -281,9 +282,10 @@ def create_affiliate(pin_id: str, account: Dict[str, str], name: str,
             )
         cur.execute(
             "INSERT INTO billing.partner_affiliates "
-            "(id, company_name, pin_id, name, email, phone, created_by_email) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-            (affiliate_id, account["company_name"], pin_id, name, email, phone, account["email"]),
+            "(id, company_name, pin_id, name, first_name, last_name, email, phone, created_by_email) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (affiliate_id, account["company_name"], pin_id, name, first_name, last_name,
+             email, phone, account["email"]),
         )
         for _ in range(3):  # a random code can collide, rarely
             cur.execute(
@@ -358,17 +360,23 @@ def update_affiliate(company_name: str, affiliate_id: str, fields: Dict[str, Any
                 (not active and not by_aivory, affiliate_id),
             )
 
-        fields = {k: v for k, v in fields.items() if k in ("name", "email", "phone")}
+        fields = {k: v for k, v in fields.items() if k in ("first_name", "last_name", "email", "phone")}
         if fields:
             sets = ", ".join(f"{k} = %s" for k in fields)
             cur.execute(
                 f"UPDATE billing.partner_affiliates SET {sets} WHERE id = %s",
                 (*fields.values(), affiliate_id),
             )
-            if "name" in fields:
+            if "first_name" in fields or "last_name" in fields:
+                # The code itself stays: customers may already have it.
+                cur.execute(
+                    "UPDATE billing.partner_affiliates SET name = concat_ws(' ', first_name, last_name) "
+                    "WHERE id = %s RETURNING name",
+                    (affiliate_id,),
+                )
                 cur.execute(
                     "UPDATE billing.promo_codes SET affiliate_name = %s WHERE partner_affiliate_id = %s",
-                    (fields["name"], affiliate_id),
+                    (cur.fetchone()[0], affiliate_id),
                 )
 
 
@@ -387,7 +395,7 @@ _AFFILIATES_SQL = f"""
                   JOIN billing.promo_codes c ON c.code = o.promo_code
                  WHERE c.partner_affiliate_id = a.id
            ) leads),
-           s.checkout_users, s.paid_users, s.revenue_usd
+           s.checkout_users, s.paid_users, s.revenue_usd, a.first_name, a.last_name
     FROM billing.partner_affiliates a
     LEFT JOIN LATERAL (
         SELECT code, active, expires_at FROM billing.promo_codes
@@ -414,7 +422,7 @@ def affiliates(company_name: str) -> List[Dict[str, Any]]:
     for r in rows:
         applied, paid = int(r[9]), int(r[11])
         out.append({
-            "id": r[0], "name": r[1], "email": r[2], "phone": r[3],
+            "id": r[0], "name": r[1], "first_name": r[13], "last_name": r[14], "email": r[2], "phone": r[3],
             "created_at": _iso(r[4]), "disabled_by_partner": bool(r[5]),
             "code": r[6], "active": bool(r[7]), "code_expires_at": _iso(r[8]),
             "applied_users": applied, "checkout_users": int(r[10]), "paid_users": paid,

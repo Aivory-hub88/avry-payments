@@ -71,7 +71,9 @@ def _pin(**over):
 
 
 def _create(client, pin, name="Budi Santoso"):
-    return client.post(f"{API}/affiliates", json={"pin": pin, "name": name, **CONTACT})
+    first, _, last = name.partition(" ")
+    return client.post(f"{API}/affiliates", json={
+        "pin": pin, "first_name": first, "last_name": last or "Dewi", **CONTACT})
 
 
 def _wrong(pin):
@@ -182,8 +184,8 @@ def test_superadmin_opens_any_distributor_and_nobody_else_can_choose(db):
 
     # The PIN is still required, and the code records who really created it.
     url = f"{API}/affiliates?partner_id=p1"
-    assert boss.post(url, json={"pin": _wrong(pin["pin"]), "name": "Budi", **CONTACT}).status_code == 403
-    aff = boss.post(url, json={"pin": pin["pin"], "name": "Budi", **CONTACT}).json()["affiliate"]
+    assert boss.post(url, json={"pin": _wrong(pin["pin"]), "first_name": "Budi", "last_name": "Santoso", **CONTACT}).status_code == 403
+    aff = boss.post(url, json={"pin": pin["pin"], "first_name": "Budi", "last_name": "Santoso", **CONTACT}).json()["affiliate"]
     from app.database import promo_repo
 
     code = promo_repo.get(aff["code"])
@@ -210,11 +212,12 @@ def test_superadmin_opens_any_distributor_and_nobody_else_can_choose(db):
 
 def test_contact_details_are_required(db):
     pin, partner = _pin()["pin"], _partner("p1")
-    url, ok = f"{API}/affiliates", {"pin": pin, "name": "Budi", **CONTACT}
+    url, ok = f"{API}/affiliates", {"pin": pin, "first_name": "Budi", "last_name": "Santoso", **CONTACT}
     for bad in ({"email": None}, {"email": " "}, {"email": "budi"}, {"phone": None},
-                {"phone": ""}, {"phone": "12-34"}, {"name": " "}):
+                {"phone": ""}, {"phone": "12-34"}, {"first_name": " "},
+                {"last_name": " "}, {"last_name": "S"}, {"last_name": "李明"}):
         assert partner.post(url, json={**ok, **bad}).status_code in (400, 422), bad
-    for field in ("email", "phone"):
+    for field in ("first_name", "last_name", "email", "phone"):
         assert partner.post(url, json={k: v for k, v in ok.items() if k != field}).status_code == 422
     assert partner.get(f"{API}/overview").json()["affiliates"] == []
 
@@ -226,3 +229,17 @@ def test_contact_details_are_required(db):
     # Switching a code off says nothing about contacts, so it still works alone.
     assert partner.patch(one, json={"active": False}).status_code == 200
     assert partner.patch(one, json={"phone": "0813 0000 2222"}).status_code == 200
+
+
+def test_renaming_keeps_the_code(db):
+    from app.database import promo_repo
+
+    partner = _partner("p1")
+    aff = _create(partner, _pin()["pin"]).json()["affiliate"]
+    assert (aff["name"], aff["first_name"], aff["last_name"]) == ("Budi Santoso", "Budi", "Santoso")
+    one = f"{API}/affiliates/{aff['id']}"
+    assert partner.patch(one, json={"last_name": ""}).status_code == 400
+    assert partner.patch(one, json={"last_name": "Wijaya"}).status_code == 200
+    row = partner.get(f"{API}/overview").json()["affiliates"][0]
+    assert (row["name"], row["code"]) == ("Budi Wijaya", aff["code"])
+    assert promo_repo.get(aff["code"])["affiliate_name"] == "Budi Wijaya"
