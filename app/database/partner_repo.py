@@ -395,7 +395,8 @@ _AFFILIATES_SQL = f"""
                   JOIN billing.promo_codes c ON c.code = o.promo_code
                  WHERE c.partner_affiliate_id = a.id
            ) leads),
-           s.checkout_users, s.paid_users, s.revenue_usd, a.first_name, a.last_name
+           s.checkout_users, s.paid_users, s.revenue_usd, a.first_name, a.last_name,
+           a.company_name
     FROM billing.partner_affiliates a
     LEFT JOIN LATERAL (
         SELECT code, active, expires_at FROM billing.promo_codes
@@ -409,20 +410,22 @@ _AFFILIATES_SQL = f"""
           JOIN billing.promo_codes c ON c.code = o.promo_code
          WHERE c.partner_affiliate_id = a.id
     ) s ON true
-    WHERE lower(a.company_name) = lower(%s)
+    WHERE %(company)s::text IS NULL OR lower(a.company_name) = lower(%(company)s)
     ORDER BY a.created_at DESC, a.id
 """
 
 
-def affiliates(company_name: str) -> List[Dict[str, Any]]:
+def affiliates(company_name: Optional[str]) -> List[Dict[str, Any]]:
+    """One company's affiliates with their results, or everyone's for None (admin only)."""
     with pg.cursor(commit=False) as cur:
-        cur.execute(_AFFILIATES_SQL, (company_name,))
+        cur.execute(_AFFILIATES_SQL, {"company": company_name})
         rows = cur.fetchall()
     out = []
     for r in rows:
         applied, paid = int(r[9]), int(r[11])
         out.append({
-            "id": r[0], "name": r[1], "first_name": r[13], "last_name": r[14], "email": r[2], "phone": r[3],
+            "id": r[0], "name": r[1], "first_name": r[13], "last_name": r[14],
+            "company_name": r[15], "email": r[2], "phone": r[3],
             "created_at": _iso(r[4]), "disabled_by_partner": bool(r[5]),
             "code": r[6], "active": bool(r[7]), "code_expires_at": _iso(r[8]),
             "applied_users": applied, "checkout_users": int(r[10]), "paid_users": paid,

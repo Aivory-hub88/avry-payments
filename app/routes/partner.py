@@ -108,6 +108,12 @@ async def list_pins(_admin: dict = Depends(require_admin)):
     return {"success": True, "pins": partner_repo.list_pins()}
 
 
+@router.get("/admin/affiliates")
+async def list_all_affiliates(_admin: dict = Depends(require_admin)):
+    """Every distributor's affiliates, with contacts, code and results."""
+    return {"success": True, "affiliates": partner_repo.affiliates(None)}
+
+
 @router.post("/admin/pins/{pin_id}/revoke")
 async def revoke_pin(pin_id: str, req: RevokeRequest, admin: dict = Depends(require_admin)):
     try:
