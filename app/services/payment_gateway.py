@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 SETTLED_STATUSES = {"settlement", "capture"}
 # States that mean the order will never be paid.
 FAILED_STATUSES = {"deny", "cancel", "expire", "failure"}
+# States that mean money went back after settlement.
+REFUND_STATUSES = {"refund", "partial_refund", "chargeback", "partial_chargeback"}
 
 
 class MidtransConfig:
@@ -633,6 +635,7 @@ class MidtransPaymentService:
                 "payment_type": result.get("payment_type"),
                 "fraud_status": result.get("fraud_status"),
                 "gross_amount": result.get("gross_amount"),
+                "refund_amount": result.get("refund_amount"),
                 "status_code": result.get("status_code"),
                 "payment_detail": payment_method.detail_from_status(result),
             }
@@ -897,11 +900,49 @@ class MidtransPaymentService:
             payload.get("transaction_status"),
             payload.get("fraud_status"),
         )
+        if payload.get("transaction_status") in REFUND_STATUSES:
+            return await self.record_refund(order_id)
         return await self.settle_order(order_id)
 
     # ------------------------------------------------------------------
     # Refunds
     # ------------------------------------------------------------------
+
+    async def record_refund(self, order_id: str) -> Dict[str, Any]:
+        """
+        Note in the ledger how much of a settled order Midtrans says was given
+        back. The order stays 'paid' and keeps its entitlement: this only stops
+        returned money from counting as received.
+        """
+        from app.database import payment_repo
+
+        status = await self.get_transaction_status(order_id)
+        if not status.get("success"):
+            return {"success": False, "error": status.get("error", "Verification failed")}
+        state = status.get("transaction_status")
+        if state not in REFUND_STATUSES:
+            return {"success": True, "order_id": order_id, "status": state}
+
+        async with self.order_lock(order_id):
+            try:
+                with payment_repo.SettlementLock(order_id) as lock:
+                    if not lock.record:
+                        return {
+                            "success": False, "permanent": True,
+                            "error": "Unknown order", "order_id": order_id,
+                        }
+                    total = int(lock.record.get("amount_idr") or 0)
+                    given_back = total
+                    if state.startswith("partial_"):
+                        try:
+                            given_back = min(total, int(float(status["refund_amount"])))
+                        except (KeyError, TypeError, ValueError):
+                            logger.error("No refund amount for %s; counting it as full", order_id)
+                    lock.update(transaction_status=state, refunded_idr=given_back)
+            except payment_repo.SettlementBusy:
+                return {"success": False, "error": "Order is busy, try again"}
+        logger.info("Order %s: Rp %d given back (%s)", order_id, given_back, state)
+        return {"success": True, "order_id": order_id, "status": state}
 
     async def refund_payment(self, order_id: str, amount: Optional[int] = None) -> Dict[str, Any]:
         """Refund a settled payment (admin-only at the route layer)."""
@@ -923,6 +964,8 @@ class MidtransPaymentService:
                 result = response.json()
 
             logger.info("Refund processed: %s", order_id)
+            # Midtrans also notifies; recording twice is harmless.
+            await self.record_refund(order_id)
             return {
                 "success": True,
                 "order_id": order_id,

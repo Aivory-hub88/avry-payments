@@ -17,9 +17,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from app.auth import caller_user_id, require_admin, require_auth
-from app.database import partner_repo
+from app.database import commission_repo, partner_repo
 from app.database.partner_repo import PIN_LENGTH, PartnerError
-from app.services import pricing, promo
+from app.services import commission, pricing, promo
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +114,50 @@ async def list_all_affiliates(_admin: dict = Depends(require_admin)):
     return {"success": True, "affiliates": partner_repo.affiliates(None)}
 
 
+class PayoutRequest(BaseModel):
+    company_name: str = Field(..., min_length=1, max_length=200)
+    month: str = Field(..., pattern=r"^\d{4}-\d{2}$")
+
+
+class NewPayout(PayoutRequest):
+    amount_usd: float = Field(..., gt=0, description="The amount shown to the admin")
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.get("/admin/commission")
+async def all_commission(_admin: dict = Depends(require_admin)):
+    """Every distributor's commission by month, and what has been paid out."""
+    return {
+        "success": True,
+        "tiers": commission.tiers_public(),
+        "distributors": commission_repo.statements(),
+    }
+
+
+@router.post("/admin/commission/payouts")
+async def record_payout(req: NewPayout, admin: dict = Depends(require_admin)):
+    """Mark a finished month as paid. Records the transfer; it does not move money."""
+    try:
+        payout = commission_repo.record_payout(
+            req.company_name, req.month, req.amount_usd, _clean(req.note),
+            caller_user_id(admin), admin.get("email"),
+        )
+    except PartnerError as e:
+        raise _http(e)
+    logger.info("Commission %s for %s marked paid by %s", req.month, req.company_name, caller_user_id(admin))
+    return {"success": True, "payout": payout}
+
+
+@router.post("/admin/commission/payouts/undo")
+async def undo_payout(req: PayoutRequest, admin: dict = Depends(require_admin)):
+    try:
+        commission_repo.delete_payout(req.company_name, req.month)
+    except PartnerError as e:
+        raise _http(e)
+    logger.info("Commission %s for %s unmarked by %s", req.month, req.company_name, caller_user_id(admin))
+    return {"success": True}
+
+
 @router.post("/admin/pins/{pin_id}/revoke")
 async def revoke_pin(pin_id: str, req: RevokeRequest, admin: dict = Depends(require_admin)):
     try:
@@ -202,6 +246,16 @@ async def overview(account: dict = Depends(require_partner)):
         },
         "affiliates": rows,
     }
+
+
+@router.get("/commission")
+async def own_commission(account: dict = Depends(require_partner)):
+    """The distributor's commission by month, split by affiliate."""
+    months = commission_repo.statements(account["company_name"])[0]["months"]
+    for m in months:
+        if m["payout"]:  # which Aivory admin paid it, and their note, stay internal
+            m["payout"] = {k: m["payout"][k] for k in ("amount_usd", "amount_idr", "paid_at")}
+    return {"success": True, "tiers": commission.tiers_public(), "months": months}
 
 
 @router.post("/affiliates")
