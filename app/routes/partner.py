@@ -3,6 +3,7 @@ Distributor affiliate programme.
 
 `/partner/admin/*` is for Aivory admins (issue and revoke PINs). Everything else
 under `/partner` is for distributor partner accounts, scoped to their company.
+Aivory superadmins may use it too, naming the distributor with `partner_id`.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from app.auth import caller_user_id, require_admin, require_auth
@@ -28,12 +29,26 @@ def _http(e: PartnerError) -> HTTPException:
     return HTTPException(status_code=e.status, detail={"error": e.message, "reason": e.reason})
 
 
-async def require_partner(payload: dict = Depends(require_auth)) -> dict:
-    """An active partner login, checked against the account record, not the token."""
-    account = partner_repo.partner_account(caller_user_id(payload))
-    if not account:
+async def require_partner(
+    partner_id: Optional[str] = Query(None, max_length=128),
+    payload: dict = Depends(require_auth),
+) -> dict:
+    """
+    The distributor being acted for, checked against the account record, not the
+    token. A partner login is always its own company, whatever `partner_id` says;
+    only a superadmin gets to choose one.
+    """
+    user_id = caller_user_id(payload)
+    account = partner_repo.partner_account(user_id)
+    if account:
+        return account
+    admin = partner_repo.superadmin_account(user_id)
+    if not admin:
         raise HTTPException(status_code=403, detail="Distributor partner access required")
-    return account
+    account = partner_repo.partner_account(partner_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="Distributor not found")
+    return {**account, "email": admin["email"], "actor_id": admin["id"]}
 
 
 # ── Admin ────────────────────────────────────────────────────────────────────
@@ -122,6 +137,19 @@ class AffiliateUpdate(BaseModel):
     active: Optional[bool] = None
 
 
+@router.get("/me")
+async def me(payload: dict = Depends(require_auth)):
+    """Who is signed in, and which distributors they may open."""
+    user_id = caller_user_id(payload)
+    account = partner_repo.partner_account(user_id)
+    if account:
+        own = {"id": account["id"], "company_name": account["company_name"]}
+        return {"success": True, "superadmin": False, "distributors": [own]}
+    if partner_repo.superadmin_account(user_id):
+        return {"success": True, "superadmin": True, "distributors": partner_repo.distributors()}
+    raise HTTPException(status_code=403, detail="Distributor partner access required")
+
+
 @router.get("/overview")
 async def overview(account: dict = Depends(require_partner)):
     company = account["company_name"]
@@ -165,7 +193,10 @@ async def create_affiliate(req: AffiliateRequest, account: dict = Depends(requir
     except PartnerError as e:
         raise _http(e)
     row = next(r for r in partner_repo.affiliates(account["company_name"]) if r["id"] == affiliate_id)
-    logger.info("Affiliate %s created by partner %s", affiliate_id, account["id"])
+    logger.info(
+        "Affiliate %s created for partner %s by %s",
+        affiliate_id, account["id"], account.get("actor_id") or account["id"],
+    )
     return {"success": True, "affiliate": row}
 
 
@@ -182,7 +213,9 @@ async def update_affiliate(
         if not fields["name"]:
             raise HTTPException(400, "Affiliate name is required")
     try:
-        partner_repo.update_affiliate(account["company_name"], affiliate_id, fields)
+        partner_repo.update_affiliate(
+            account["company_name"], affiliate_id, fields, by_aivory="actor_id" in account
+        )
     except PartnerError as e:
         raise _http(e)
     return {"success": True}

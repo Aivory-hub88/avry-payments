@@ -82,6 +82,32 @@ def partner_account(user_id: Optional[str]) -> Optional[Dict[str, str]]:
     return {"id": r[0], "email": r[1], "company_name": r[2].strip()}
 
 
+def superadmin_account(user_id: Optional[str]) -> Optional[Dict[str, str]]:
+    """The active Aivory superadmin behind `user_id`, else None."""
+    if not user_id:
+        return None
+    with pg.cursor(commit=False) as cur:
+        cur.execute(
+            "SELECT id::text, lower(email) FROM identity.users "
+            "WHERE id::text = %s AND account_type = 'superadmin' AND is_active",
+            (user_id,),
+        )
+        r = cur.fetchone()
+    return {"id": r[0], "email": r[1]} if r else None
+
+
+def distributors() -> List[Dict[str, str]]:
+    """Every distributor company, represented by one of its active partner logins."""
+    with pg.cursor(commit=False) as cur:
+        cur.execute(
+            "SELECT DISTINCT ON (lower(trim(company_name))) id::text, trim(company_name) "
+            "FROM identity.users WHERE account_type = 'partner' AND is_active "
+            "AND trim(COALESCE(company_name, '')) <> '' "
+            "ORDER BY lower(trim(company_name)), id"
+        )
+        return [{"id": r[0], "company_name": r[1]} for r in cur.fetchall()]
+
+
 # ── PINs ─────────────────────────────────────────────────────────────────────
 
 def create_pin(company_name: str, partner_id: str, rules: Dict[str, Any],
@@ -273,7 +299,8 @@ def create_affiliate(pin_id: str, account: Dict[str, str], name: str,
                 (
                     promo.generate_code(prefix), rules["discount_type"], rules["discount_value"],
                     rules["max_customers"], rules["code_expires_at"], rules["products"],
-                    account["id"], account["email"], name, company, account["id"], affiliate_id,
+                    account.get("actor_id") or account["id"], account["email"],
+                    name, company, account["id"], affiliate_id,
                 ),
             )
             if cur.fetchone():
@@ -292,8 +319,12 @@ def carry_affiliate(old_code: str, new_code: str) -> None:
         )
 
 
-def update_affiliate(company_name: str, affiliate_id: str, fields: Dict[str, Any]) -> None:
-    """Edit contact details, or switch the affiliate's code off and on again."""
+def update_affiliate(company_name: str, affiliate_id: str, fields: Dict[str, Any],
+                     by_aivory: bool = False) -> None:
+    """
+    Edit contact details, or switch the affiliate's code off and on again. A
+    code Aivory switched off can only be switched back on by Aivory.
+    """
     with pg.cursor() as cur:
         cur.execute(
             "SELECT disabled_by_partner FROM billing.partner_affiliates "
@@ -313,7 +344,7 @@ def update_affiliate(company_name: str, affiliate_id: str, fields: Dict[str, Any
         code = cur.fetchone()
         active = fields.pop("active", None)
         if active is not None and code and bool(code[1]) != active:
-            if active and not disabled_by_partner:
+            if active and not disabled_by_partner and not by_aivory:
                 raise PartnerError(
                     409, "disabled_by_aivory",
                     "Aivory switched this code off. Contact the Aivory team to restore it.",
@@ -324,7 +355,7 @@ def update_affiliate(company_name: str, affiliate_id: str, fields: Dict[str, Any
             )
             cur.execute(
                 "UPDATE billing.partner_affiliates SET disabled_by_partner = %s WHERE id = %s",
-                (not active, affiliate_id),
+                (not active and not by_aivory, affiliate_id),
             )
 
         fields = {k: v for k, v in fields.items() if k in ("name", "email", "phone")}

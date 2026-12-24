@@ -35,7 +35,9 @@ def db(monkeypatch):
             "('p1','a@nusa.id','partner','PT Nusantara'), "
             "('p2','b@nusa.id','partner','pt nusantara'), "
             "('p3','c@jaya.id','partner','PT Jaya'), "
-            "('u1','free@x.id','free',NULL)"
+            "('u1','free@x.id','free',NULL), "
+            "('adm','ops@aivory.id','superadmin',NULL), "
+            "('adm2','staff@aivory.id','admin',NULL)"
         )
     return pg
 
@@ -165,3 +167,40 @@ def test_partner_cannot_undo_an_admin_switch_off(db):
     r = partner.patch(url, json={"active": True})
     assert r.status_code == 409 and r.json()["detail"]["reason"] == "disabled_by_aivory"
     assert _create(partner, pin["pin"]).json()["detail"]["reason"] == "no_pin"
+
+
+def test_superadmin_opens_any_distributor_and_nobody_else_can_choose(db):
+    pin = _pin()
+    partner, boss = _partner("p1"), _client(ADMIN)
+
+    me = boss.get(f"{API}/me").json()
+    assert me["superadmin"] is True
+    assert [d["company_name"].lower() for d in me["distributors"]] == ["pt jaya", "pt nusantara"]
+    assert boss.get(f"{API}/overview").status_code == 404  # must say which one
+
+    # The PIN is still required, and the code records who really created it.
+    url = f"{API}/affiliates?partner_id=p1"
+    assert boss.post(url, json={"pin": _wrong(pin["pin"]), "name": "Budi"}).status_code == 403
+    aff = boss.post(url, json={"pin": pin["pin"], "name": "Budi"}).json()["affiliate"]
+    from app.database import promo_repo
+
+    code = promo_repo.get(aff["code"])
+    assert (code["created_by"], code["created_by_email"]) == ("adm", "ops@aivory.id")
+    assert code["affiliate_partner_id"] == "p1"
+    assert boss.get(f"{API}/overview?partner_id=p3").json()["affiliates"] == []
+
+    # Switched off by Aivory: only Aivory can switch it back on.
+    one = f"{API}/affiliates/{aff['id']}"
+    assert boss.patch(f"{one}?partner_id=p1", json={"active": False}).status_code == 200
+    assert partner.patch(one, json={"active": True}).status_code == 409
+    assert boss.patch(f"{one}?partner_id=p1", json={"active": True}).status_code == 200
+
+    # A partner naming another distributor still gets only its own.
+    assert _partner("p3").get(f"{API}/overview?partner_id=p1").json()["company_name"] == "PT Jaya"
+    assert _partner("p3").get(f"{API}/me").json()["superadmin"] is False
+
+    # Plain admins, and a token merely claiming superadmin, are refused.
+    for uid in ("adm2", "u1", "internal-service"):
+        c = _client({"user_id": uid, "account_type": "superadmin"})
+        assert c.get(f"{API}/me").status_code == 403
+        assert c.get(f"{API}/overview?partner_id=p1").status_code == 403
