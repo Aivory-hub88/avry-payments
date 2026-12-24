@@ -148,10 +148,18 @@ def test_affiliate_prefix_yields_valid_codes():
 
 
 def test_annual_operating_plan_prices():
-    assert pricing.resolve_price_usd("operational_annual") == 180.0
-    assert pricing.resolve_price_usd("business_annual") == 600.0
+    assert pricing.resolve_price_usd("operational_annual") == 162.0
+    assert pricing.resolve_price_usd("business_annual") == 540.0
     assert pricing.product_name("business_annual") == "Business Plan (Annual)"
     assert "operational_annual" in pricing.public_catalogue()
+
+
+def test_promo_stacks_on_the_annual_discount():
+    # 20% off the discounted $540, not off twelve monthly prices ($600).
+    list_usd = pricing.resolve_price_usd("business_annual")
+    discount = promo.evaluate(_promo(), "business_annual", list_usd, FRESH, NOW)
+    assert discount == 108.0
+    assert pricing.resolve_charge("business_annual", discount)[0] == 432.0
 
 
 def test_promo_can_target_annual_plans_only():

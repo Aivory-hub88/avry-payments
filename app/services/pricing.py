@@ -54,16 +54,27 @@ FIXED_PRICES_USD: Dict[str, float] = {
 RETIRED_PRODUCTS = frozenset({"ai_snapshot", "ai_blueprint"})
 
 # Annual billing for the Operating Plan: twelve months paid up front, at the
-# monthly price times twelve (no annual discount). Derived rather than typed so
-# the two can never drift apart; avry-backend grants these 365 days of the same
-# tier (`ANNUAL_PRODUCTS` in routes/entitlements.py).
+# monthly price times twelve less ANNUAL_DISCOUNT_PERCENT. Derived rather than
+# typed so the two can never drift apart; avry-backend grants these 365 days of
+# the same tier (`ANNUAL_PRODUCTS` in routes/entitlements.py). Promo and
+# affiliate codes apply on top, to the already discounted price.
+#
+# The marketing site (src/lib/pricing.ts) and the dashboard (lib/tiers.ts) show
+# this same percentage; change all three together.
 ANNUAL_BILLING_MONTHS = 12
+ANNUAL_DISCOUNT_PERCENT = 10
 ANNUAL_PRODUCTS: Dict[str, str] = {
     "operational_annual": "operational",
     "business_annual": "business",
 }
 for _annual, _monthly in ANNUAL_PRODUCTS.items():
-    FIXED_PRICES_USD[_annual] = FIXED_PRICES_USD[_monthly] * ANNUAL_BILLING_MONTHS
+    FIXED_PRICES_USD[_annual] = round(
+        FIXED_PRICES_USD[_monthly]
+        * ANNUAL_BILLING_MONTHS
+        * (100 - ANNUAL_DISCOUNT_PERCENT)
+        / 100,
+        2,
+    )
 
 # Aivory Mail. Prices come from the Mail business plan: $15 per year buys a
 # tenant with MAIL_BASE_MAILBOXES mailboxes, and mailboxes are topped up per
