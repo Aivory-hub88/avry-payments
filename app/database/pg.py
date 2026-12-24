@@ -223,6 +223,57 @@ CREATE INDEX IF NOT EXISTS wallet_transactions_user_idx
 -- One order can only ever credit a wallet once.
 CREATE UNIQUE INDEX IF NOT EXISTS wallet_transactions_topup_ref_idx
     ON billing.wallet_transactions (reference_id) WHERE type = 'topup';
+
+-- Distributor affiliate programme. A PIN is an admin's permission for one
+-- distributor company to create affiliate codes: it fixes the discount and
+-- products and caps how many affiliates it can create. Only a salted hash is
+-- stored; the PIN itself is shown to the admin once.
+CREATE TABLE IF NOT EXISTS billing.partner_pins (
+    id               TEXT PRIMARY KEY,
+    partner_id       TEXT NOT NULL,
+    company_name     TEXT NOT NULL,
+    pin_hash         TEXT NOT NULL,
+    pin_salt         TEXT NOT NULL,
+    pin_hint         TEXT NOT NULL,
+    discount_type    TEXT NOT NULL CHECK (discount_type IN ('percent', 'fixed_usd')),
+    discount_value   NUMERIC(10,2) NOT NULL CHECK (discount_value > 0),
+    products         TEXT[],
+    max_affiliates   INTEGER NOT NULL CHECK (max_affiliates > 0),
+    max_customers    INTEGER CHECK (max_customers IS NULL OR max_customers > 0),
+    expires_at       TIMESTAMPTZ,
+    code_expires_at  TIMESTAMPTZ,
+    failed_attempts  INTEGER NOT NULL DEFAULT 0,
+    locked_until     TIMESTAMPTZ,
+    revoked_at       TIMESTAMPTZ,
+    created_by       TEXT,
+    created_by_email TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- One live PIN per distributor company.
+CREATE UNIQUE INDEX IF NOT EXISTS partner_pins_live_idx
+    ON billing.partner_pins (lower(company_name)) WHERE revoked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS billing.partner_affiliates (
+    id                  TEXT PRIMARY KEY,
+    company_name        TEXT NOT NULL,
+    pin_id              TEXT NOT NULL REFERENCES billing.partner_pins (id),
+    name                TEXT NOT NULL,
+    email               TEXT,
+    phone               TEXT,
+    disabled_by_partner BOOLEAN NOT NULL DEFAULT false,
+    created_by_email    TEXT,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS partner_affiliates_company_idx
+    ON billing.partner_affiliates (lower(company_name));
+
+-- The affiliate a code is dedicated to. A regenerated code keeps it, so the
+-- affiliate's numbers carry across codes.
+ALTER TABLE billing.promo_codes
+    ADD COLUMN IF NOT EXISTS partner_affiliate_id TEXT;
+CREATE INDEX IF NOT EXISTS promo_codes_partner_affiliate_idx
+    ON billing.promo_codes (partner_affiliate_id)
+    WHERE partner_affiliate_id IS NOT NULL;
 """
 
 
