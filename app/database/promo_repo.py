@@ -423,7 +423,8 @@ def partner_emails(partner_id: Optional[str]) -> List[str]:
     login of the same distributor — the linked account plus any others with
     the same company (the admin dashboard's "Add Email"). Reads avry-backend's
     identity.users, which lives in the same database. Empty when the account
-    is gone, suspended, or no longer a partner.
+    is gone, suspended, or no longer a partner. Codes made at partner.aivory.uk
+    name a distributor company instead, and go to its active distributor logins.
     """
     if not partner_id:
         return []
@@ -438,9 +439,12 @@ def partner_emails(partner_id: Optional[str]) -> List[str]:
                                   AND lower(u.company_name) = lower(p.company_name)))
             WHERE p.id = %s AND p.account_type = 'partner'
               AND u.email IS NOT NULL
+            UNION
+            SELECT email FROM billing.distributor_logins
+            WHERE is_active AND 'dc_' || md5(lower(trim(company_name))) = %s
             ORDER BY 1
             """,
-            (partner_id,),
+            (partner_id, partner_id),
         )
         return [r[0] for r in cur.fetchall()]
 

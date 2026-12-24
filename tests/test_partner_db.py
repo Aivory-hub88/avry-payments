@@ -4,6 +4,7 @@ Distributor affiliate programme against a real Postgres.
 Skipped unless PROMO_TEST_DATABASE_URL points at a throwaway database: tables
 are created there and truncated.
 """
+import hashlib
 import os
 
 import pytest
@@ -13,6 +14,8 @@ pytestmark = pytest.mark.skipif(not DB, reason="PROMO_TEST_DATABASE_URL not set"
 
 API = "/api/v1/payments/partner"
 ADMIN = {"user_id": "adm", "email": "ops@aivory.id", "account_type": "superadmin"}
+COMPANY = {"p1": "PT Nusantara", "p2": "pt nusantara", "p3": "PT Jaya"}
+SESSIONS = {}
 CONTACT = {"email": "budi@example.com", "phone": "+62 812-0000-1111"}
 
 
@@ -29,41 +32,57 @@ def db(monkeypatch):
         )
         cur.execute(
             "TRUNCATE billing.partner_affiliates, billing.partner_pins, billing.promo_codes, "
-            "billing.promo_code_events, billing.payment_orders, identity.users"
+            "billing.promo_code_events, billing.payment_orders, identity.users, "
+            "billing.distributor_logins CASCADE"
         )
         cur.execute(
             "INSERT INTO identity.users (id, email, account_type, company_name) VALUES "
-            "('p1','a@nusa.id','partner','PT Nusantara'), "
-            "('p2','b@nusa.id','partner','pt nusantara'), "
-            "('p3','c@jaya.id','partner','PT Jaya'), "
+            "('d1','a@nusa.id','partner','PT Nusantara'), "
             "('u1','free@x.id','free',NULL), "
             "('adm','ops@aivory.id','superadmin',NULL), "
             "('adm2','staff@aivory.id','admin',NULL)"
         )
+    from app.database import distributor_repo
+
+    SESSIONS.clear()
+    for login, email in (("p1", "a@nusa.id"), ("p2", "b@nusa.id"), ("p3", "c@jaya.id")):
+        made = distributor_repo.create_login(COMPANY[login], email, "ops@aivory.id")
+        SESSIONS[login] = distributor_repo.sign_in(email, made["password"])
     return pg
 
 
-def _client(caller):
+def _cid(login):
+    """The id of the company behind a test login."""
+    return "dc_" + hashlib.md5(COMPANY[login].lower().encode()).hexdigest()
+
+
+def _client(caller, token="aivory-token"):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from app.auth import require_auth
+    from app.routes import partner as partner_routes
     from app.routes.partner import router
     from app.routes.promo import router as promo_router
 
     app = FastAPI()
     app.include_router(router)
     app.include_router(promo_router)
-    app.dependency_overrides[require_auth] = lambda: caller
-    return TestClient(app)
+    if caller:  # stands in for verifying an Aivory JWT
+        app.dependency_overrides[require_auth] = lambda: caller
+        app.dependency_overrides[partner_routes.partner_caller] = lambda: caller
+    return TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
 
-def _partner(user_id):
-    return _client({"user_id": user_id, "account_type": "partner"})
+def _partner(login):
+    """A signed-in distributor, or for any other id an ordinary Aivory account."""
+    if login in SESSIONS:
+        return _client(None, SESSIONS[login])
+    return _client({"user_id": login, "account_type": "partner"})
 
 
-def _pin(**over):
-    body = {"partner_id": "p1", "discount_type": "percent", "discount_value": 15,
+def _pin(login="p1", **over):
+    body = {"partner_id": _cid(login), "discount_type": "percent", "discount_value": 15,
             "max_affiliates": 2, **over}
     r = _client(ADMIN).post(f"{API}/admin/pins", json=body)
     assert r.status_code == 200, r.text
@@ -81,8 +100,10 @@ def _wrong(pin):
 
 
 def test_only_partners_and_admins_get_in(db):
+    # A user dashboard partner account is not a distributor login.
+    assert _partner("d1").get(f"{API}/overview").status_code == 403
     assert _partner("u1").get(f"{API}/overview").status_code == 403
-    assert _partner("p1").get(f"{API}/admin/pins").status_code == 403
+    assert _partner("p1").get(f"{API}/admin/pins").status_code == 401
     r = _client(ADMIN).post(f"{API}/admin/pins", json={
         "partner_id": "u1", "discount_type": "percent", "discount_value": 5, "max_affiliates": 1})
     assert r.status_code == 404
@@ -99,7 +120,7 @@ def test_pin_gates_creation_fixes_the_rules_and_caps_the_count(db):
 
     code = promo_repo.get(first["code"])
     assert (code["discount_type"], code["discount_value"], code["per_user_limit"]) == ("percent", 15.0, 1)
-    assert code["affiliate_company"] == "PT Nusantara" and code["affiliate_partner_id"] == "p1"
+    assert code["affiliate_company"] == "PT Nusantara" and code["affiliate_partner_id"] == _cid("p1")
 
     # A second login of the same company shares the PIN, list and quota.
     assert _create(_partner("p2"), pin["pin"], "Sari").status_code == 200
@@ -183,31 +204,31 @@ def test_superadmin_opens_any_distributor_and_nobody_else_can_choose(db):
     assert boss.get(f"{API}/overview").status_code == 404  # must say which one
 
     # The PIN is still required, and the code records who really created it.
-    url = f"{API}/affiliates?partner_id=p1"
+    url = f"{API}/affiliates?partner_id={_cid('p1')}"
     assert boss.post(url, json={"pin": _wrong(pin["pin"]), "first_name": "Budi", "last_name": "Santoso", **CONTACT}).status_code == 403
     aff = boss.post(url, json={"pin": pin["pin"], "first_name": "Budi", "last_name": "Santoso", **CONTACT}).json()["affiliate"]
     from app.database import promo_repo
 
     code = promo_repo.get(aff["code"])
     assert (code["created_by"], code["created_by_email"]) == ("adm", "ops@aivory.id")
-    assert code["affiliate_partner_id"] == "p1"
-    assert boss.get(f"{API}/overview?partner_id=p3").json()["affiliates"] == []
+    assert code["affiliate_partner_id"] == _cid("p1")
+    assert boss.get(f"{API}/overview?partner_id={_cid('p3')}").json()["affiliates"] == []
 
     # Switched off by Aivory: only Aivory can switch it back on.
     one = f"{API}/affiliates/{aff['id']}"
-    assert boss.patch(f"{one}?partner_id=p1", json={"active": False}).status_code == 200
+    assert boss.patch(f"{one}?partner_id={_cid('p1')}", json={"active": False}).status_code == 200
     assert partner.patch(one, json={"active": True}).status_code == 409
-    assert boss.patch(f"{one}?partner_id=p1", json={"active": True}).status_code == 200
+    assert boss.patch(f"{one}?partner_id={_cid('p1')}", json={"active": True}).status_code == 200
 
     # A partner naming another distributor still gets only its own.
-    assert _partner("p3").get(f"{API}/overview?partner_id=p1").json()["company_name"] == "PT Jaya"
+    assert _partner("p3").get(f"{API}/overview?partner_id={_cid('p1')}").json()["company_name"] == "PT Jaya"
     assert _partner("p3").get(f"{API}/me").json()["superadmin"] is False
 
     # Plain admins, and a token merely claiming superadmin, are refused.
     for uid in ("adm2", "u1", "internal-service"):
         c = _client({"user_id": uid, "account_type": "superadmin"})
         assert c.get(f"{API}/me").status_code == 403
-        assert c.get(f"{API}/overview?partner_id=p1").status_code == 403
+        assert c.get(f"{API}/overview?partner_id={_cid('p1')}").status_code == 403
 
 
 def test_contact_details_are_required(db):
@@ -248,7 +269,7 @@ def test_renaming_keeps_the_code(db):
 def test_admins_see_every_distributors_affiliates(db):
     one, two = _partner("p1"), _partner("p3")
     assert _create(one, _pin()["pin"]).status_code == 200
-    assert _create(two, _pin(partner_id="p3")["pin"], "Sari Dewi").status_code == 200
+    assert _create(two, _pin("p3")["pin"], "Sari Dewi").status_code == 200
 
     rows = _client(ADMIN).get(f"{API}/admin/affiliates").json()["affiliates"]
     assert {(r["company_name"], r["name"]) for r in rows} == {
@@ -256,7 +277,7 @@ def test_admins_see_every_distributors_affiliates(db):
     assert all(r["email"] == CONTACT["email"] and r["phone"] == CONTACT["phone"] for r in rows)
 
     # A distributor gets neither the full list nor anyone else's rows.
-    assert one.get(f"{API}/admin/affiliates").status_code == 403
+    assert one.get(f"{API}/admin/affiliates").status_code == 401
     assert [r["name"] for r in one.get(f"{API}/overview").json()["affiliates"]] == ["Budi Santoso"]
 
 
@@ -280,7 +301,7 @@ def codes(db):
     with db.cursor() as cur:
         cur.execute("TRUNCATE billing.partner_payouts")
     nusa = _create(_partner("p1"), _pin()["pin"]).json()["affiliate"]
-    jaya = _create(_partner("p3"), _pin(partner_id="p3")["pin"], "Citra Lestari").json()["affiliate"]
+    jaya = _create(_partner("p3"), _pin("p3")["pin"], "Citra Lestari").json()["affiliate"]
     return nusa["code"], jaya["code"]
 
 
@@ -308,7 +329,7 @@ def test_commission_is_scoped_and_ignores_money_not_received(db, codes):
     assert _month(_partner("p2"), 1) == last
     assert _month(_partner("p3"), 1)["commission_usd"] == 30.0
     assert _partner("u1").get(f"{API}/commission").status_code == 403
-    assert _partner("p1").get(f"{API}/admin/commission").status_code == 403
+    assert _partner("p1").get(f"{API}/admin/commission").status_code == 401
 
 
 def test_payout_is_recorded_once_at_the_amount_shown(db, codes):
@@ -323,7 +344,7 @@ def test_payout_is_recorded_once_at_the_amount_shown(db, codes):
         return who.post(f"{API}/admin/commission/payouts", json={
             "company_name": "pt nusantara", "month": month, "amount_usd": amount, "note": "BCA 123"})
 
-    assert pay(last["month"], 10, _partner("p1")).status_code == 403
+    assert pay(last["month"], 10, _partner("p1")).status_code == 401
     assert pay(this["month"], 10).json()["detail"]["reason"] == "month_open"
     assert pay(last["month"], 11).json()["detail"]["reason"] == "amount_changed"
     assert pay("2020-01", 10).json()["detail"]["reason"] == "nothing_due"
@@ -363,3 +384,118 @@ def test_refund_notification_reaches_the_ledger(db, codes, monkeypatch, state, a
     with db.cursor() as cur:
         cur.execute("SELECT refunded_idr, status FROM billing.payment_orders WHERE order_id = 'a'")
         assert cur.fetchone() == (expected, "paid")
+
+
+# ── Distributor logins ───────────────────────────────────────────────────────
+
+def _sign_in(email, password):
+    return _client(None).post(f"{API}/auth/login", json={"email": email, "password": password})
+
+
+def test_distributor_login_lifecycle(db):
+    admin = _client(ADMIN)
+    url = f"{API}/admin/distributors/logins"
+    # The email also belongs to a user dashboard account elsewhere; that is fine.
+    login = admin.post(url, json={"company_name": " PT  JAYA ", "email": "U1@x.id"}).json()["login"]
+    assert (login["company_name"], login["email"]) == ("PT Jaya", "u1@x.id")
+    assert admin.post(url, json={"company_name": "PT Lain", "email": "u1@x.id"}).status_code == 409
+
+    token = _sign_in("U1@X.id", login["password"]).json()["token"]
+    mine = _client(None, token)
+    assert mine.get(f"{API}/overview").json()["company_name"] == "PT Jaya"
+
+    fresh = admin.post(f"{url}/{login['id']}/password").json()["login"]["password"]
+    assert mine.get(f"{API}/overview").status_code == 401
+    assert _sign_in("u1@x.id", login["password"]).status_code == 401
+    mine = _client(None, _sign_in("u1@x.id", fresh).json()["token"])
+    assert mine.get(f"{API}/me").status_code == 200
+
+    assert admin.patch(f"{url}/{login['id']}", json={"is_active": False}).status_code == 200
+    assert mine.get(f"{API}/me").status_code == 401
+    assert _sign_in("u1@x.id", fresh).json()["detail"]["reason"] == "login_suspended"
+    assert admin.patch(f"{url}/{login['id']}", json={"is_active": True}).status_code == 200
+    mine = _client(None, _sign_in("u1@x.id", fresh).json()["token"])
+    assert mine.post(f"{API}/auth/logout").status_code == 200
+    assert mine.get(f"{API}/me").status_code == 401
+
+    seen = admin.get(f"{API}/admin/distributors").json()
+    assert [d["company_name"] for d in seen["distributors"]] == ["PT Jaya", "PT Nusantara"]
+    assert "password" not in str(seen)
+
+
+def test_wrong_passwords_lock_the_login(db):
+    codes = [_sign_in("a@nusa.id", "nope").status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
+    assert _sign_in("nobody@x.id", "nope").status_code == 401
+
+
+def test_only_superadmins_manage_logins(db):
+    url = f"{API}/admin/distributors/logins"
+    body = {"company_name": "PT Baru", "email": "baru@x.id"}
+    assert _client({"user_id": "adm2", "account_type": "admin"}).post(url, json=body).status_code == 403
+    assert _partner("p1").post(url, json=body).status_code == 401
+
+
+def test_a_distributor_session_is_no_aivory_token(db):
+    from app.auth import verify_token
+
+    assert verify_token(SESSIONS["p1"]) is None
+
+
+def test_sale_emails_go_to_the_distributors_logins(db):
+    from app.database import distributor_repo, promo_repo
+
+    assert promo_repo.partner_emails(_cid("p1")) == ["a@nusa.id", "b@nusa.id"]
+    first = next(l for l in distributor_repo.logins() if l["email"] == "a@nusa.id")
+    distributor_repo.set_active(first["id"], False)
+    assert promo_repo.partner_emails(_cid("p1")) == ["b@nusa.id"]
+
+
+def test_passkey_lifecycle(db, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    import jwt
+
+    from app import auth
+    from app.database import distributor_repo
+    from app.services import distributor_passkeys as passkeys
+
+    monkeypatch.setattr(auth, "JWT_SECRET", "test-secret-test-secret-test-secret-00")
+    # The signature maths is the library's; what matters here is what surrounds it.
+    monkeypatch.setattr(passkeys, "verify_registration_response", lambda **k: SimpleNamespace(
+        credential_id=b"cred-1", credential_public_key=b"key", sign_count=0))
+    monkeypatch.setattr(passkeys, "verify_authentication_response", lambda **k: SimpleNamespace(new_sign_count=1))
+    one, other = _partner("p1"), _partner("p2")
+    register = f"{API}/auth/passkey/register"
+
+    assert _client(ADMIN).post(f"{register}/options").status_code == 403  # not a distributor login
+    made = one.post(f"{register}/options").json()
+    assert auth.verify_token(made["challenge_token"]) is None  # never an access token
+    answer = {"challenge_token": made["challenge_token"], "credential": {"id": "x"}}
+    assert other.post(f"{register}/verify", json=answer).status_code == 400
+    answer["challenge_token"] = one.post(f"{register}/options").json()["challenge_token"]
+    assert one.post(f"{register}/verify", json=answer).status_code == 200
+    assert one.post(f"{register}/verify", json=answer).status_code == 400  # used up
+
+    def challenge(jti, **over):
+        return jwt.encode({"type": "passkey_challenge", "purpose": "login", "jti": jti, "challenge": "YWJj",
+                           "exp": int(time.time()) + 60, **over}, auth.JWT_SECRET, algorithm="HS256")
+
+    def enter(token, credential="Y3JlZC0x"):
+        return _client(None).post(f"{API}/auth/passkey/login",
+                                  json={"challenge_token": token, "credential": {"id": credential}})
+
+    assert enter(challenge("a"), "c29tZW9uZQ").status_code == 404
+    ok = enter(challenge("a"))  # the unknown passkey above did not use the challenge up
+    assert _client(None, ok.json()["token"]).get(f"{API}/overview").json()["company_name"] == "PT Nusantara"
+    assert enter(challenge("a")).status_code == 400
+    assert enter(challenge("b", purpose="register")).status_code == 400
+    assert enter(challenge("c", type="access")).status_code == 400
+
+    login = next(l for l in distributor_repo.logins() if l["email"] == "a@nusa.id")
+    distributor_repo.set_active(login["id"], False)
+    assert enter(challenge("d")).status_code == 403
+    distributor_repo.set_active(login["id"], True)
+    distributor_repo.new_password(login["id"])  # whoever had the login loses the passkey too
+    assert enter(challenge("e")).status_code == 404
