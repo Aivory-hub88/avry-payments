@@ -1,8 +1,8 @@
 """
 Distributor affiliate programme.
 
-`/partner/admin/*` is for Aivory admins (issue and revoke PINs). Everything else
-under `/partner` is for distributor partner accounts, scoped to their company.
+`/partner/admin/*` is for Aivory admins. Everything else under `/partner` is for
+distributor logins (distributor_repo, not Aivory accounts), scoped to their company.
 Aivory superadmins may use it too, naming the distributor with `partner_id`.
 """
 
@@ -11,17 +11,19 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
-from app.auth import caller_user_id, require_admin, require_auth
-from app.database import commission_repo, partner_repo
+from app.auth import _account_type, _extract_token, caller_user_id, require_admin, require_auth
+from app.database import commission_repo, distributor_repo, partner_repo
 from app.database.partner_repo import PIN_LENGTH, PartnerError
-from app.services import commission, pricing, promo
+from app.services import commission, distributor_passkeys, pricing, promo
 
 logger = logging.getLogger(__name__)
+
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 router = APIRouter(prefix="/api/v1/payments/partner", tags=["partner"])
 
@@ -30,26 +32,101 @@ def _http(e: PartnerError) -> HTTPException:
     return HTTPException(status_code=e.status, detail={"error": e.message, "reason": e.reason})
 
 
+async def partner_caller(authorization: Optional[str] = Header(None)) -> dict:
+    """A distributor session, or an Aivory token for the superadmin check below."""
+    token = _extract_token(authorization) or ""
+    if token.startswith(distributor_repo.TOKEN_PREFIX):
+        account = distributor_repo.session_account(token)
+        if not account:
+            raise HTTPException(status_code=401, detail="Your session has ended")
+        return {"distributor": account}
+    return await require_auth(authorization)
+
+
 async def require_partner(
     partner_id: Optional[str] = Query(None, max_length=128),
-    payload: dict = Depends(require_auth),
+    caller: dict = Depends(partner_caller),
 ) -> dict:
     """
-    The distributor being acted for, checked against the account record, not the
-    token. A partner login is always its own company, whatever `partner_id` says;
-    only a superadmin gets to choose one.
+    The distributor being acted for. A distributor login is always its own
+    company, whatever `partner_id` says; only an Aivory superadmin, checked
+    against the account record and not the token, gets to choose one.
     """
-    user_id = caller_user_id(payload)
-    account = partner_repo.partner_account(user_id)
-    if account:
-        return account
-    admin = partner_repo.superadmin_account(user_id)
+    if "distributor" in caller:
+        return caller["distributor"]
+    admin = partner_repo.superadmin_account(caller_user_id(caller))
     if not admin:
         raise HTTPException(status_code=403, detail="Distributor partner access required")
-    account = partner_repo.partner_account(partner_id)
-    if not account:
+    company = distributor_repo.company(partner_id)
+    if not company:
         raise HTTPException(status_code=404, detail="Distributor not found")
-    return {**account, "email": admin["email"], "actor_id": admin["id"]}
+    return {**company, "email": admin["email"], "actor_id": admin["id"]}
+
+
+async def require_superadmin(admin: dict = Depends(require_admin)) -> dict:
+    if _account_type(admin) != "superadmin":
+        raise HTTPException(status_code=403, detail="Only superadmins can manage distributor logins")
+    return admin
+
+
+# ── Signing in ───────────────────────────────────────────────────────────────
+
+class SignIn(BaseModel):
+    email: str = Field(..., max_length=200)
+    password: str = Field(..., max_length=200)
+
+
+@router.post("/auth/login")
+def sign_in(req: SignIn):  # not async: hashing runs in a worker thread
+    try:
+        return {"success": True, "token": distributor_repo.sign_in(req.email, req.password)}
+    except PartnerError as e:
+        raise _http(e)
+
+
+class PasskeyAnswer(BaseModel):
+    challenge_token: str = Field(..., max_length=2000)
+    credential: Dict[str, Any]
+
+
+async def require_distributor(caller: dict = Depends(partner_caller)) -> dict:
+    """A distributor's own login; Aivory accounts keep their passkeys in avry-backend."""
+    if "distributor" not in caller:
+        raise HTTPException(status_code=403, detail="Distributor login required")
+    return caller["distributor"]
+
+
+@router.post("/auth/passkey/login")
+def passkey_sign_in(req: PasskeyAnswer):
+    try:
+        return {"success": True, "token": distributor_passkeys.sign_in(req.challenge_token, req.credential)}
+    except PartnerError as e:
+        raise _http(e)
+
+
+@router.post("/auth/passkey/register/options")
+def passkey_options(account: dict = Depends(require_distributor)):
+    try:
+        return distributor_passkeys.registration_options(account)
+    except PartnerError as e:
+        raise _http(e)
+
+
+@router.post("/auth/passkey/register/verify")
+def passkey_register(req: PasskeyAnswer, account: dict = Depends(require_distributor)):
+    try:
+        distributor_passkeys.register(account, req.challenge_token, req.credential)
+    except PartnerError as e:
+        raise _http(e)
+    return {"success": True}
+
+
+@router.post("/auth/logout")
+def sign_out(authorization: Optional[str] = Header(None)):
+    token = _extract_token(authorization) or ""
+    if token.startswith(distributor_repo.TOKEN_PREFIX):
+        distributor_repo.sign_out(token)
+    return {"success": True}
 
 
 # ── Admin ────────────────────────────────────────────────────────────────────
@@ -76,6 +153,60 @@ class RevokeRequest(BaseModel):
     deactivate_codes: bool = False
 
 
+class LoginRequest(BaseModel):
+    company_name: str = Field(..., max_length=120)
+    email: str = Field(..., max_length=200)
+
+
+class LoginUpdate(BaseModel):
+    is_active: bool
+
+
+@router.get("/admin/distributors")
+async def list_distributors(_admin: dict = Depends(require_admin)):
+    return {
+        "success": True,
+        "distributors": distributor_repo.companies(),
+        "logins": distributor_repo.logins(),
+    }
+
+
+@router.post("/admin/distributors/logins")
+def create_login(req: LoginRequest, admin: dict = Depends(require_superadmin)):
+    """Create a login for partner.aivory.uk. The password is returned here and never again."""
+    company, email = _clean(req.company_name), (_clean(req.email) or "").lower()
+    if not company:
+        raise HTTPException(400, "A company name is required")
+    if not _EMAIL.fullmatch(email):
+        raise HTTPException(400, "A valid email is required")
+    try:
+        login = distributor_repo.create_login(company, email, admin.get("email"))
+    except PartnerError as e:
+        raise _http(e)
+    logger.info("Distributor login %s created by %s", login["id"], caller_user_id(admin))
+    return {"success": True, "login": login}
+
+
+@router.post("/admin/distributors/logins/{login_id}/password")
+def reset_login_password(login_id: str, admin: dict = Depends(require_superadmin)):
+    try:
+        login = distributor_repo.new_password(login_id)
+    except PartnerError as e:
+        raise _http(e)
+    logger.info("Distributor login %s given a new password by %s", login_id, caller_user_id(admin))
+    return {"success": True, "login": login}
+
+
+@router.patch("/admin/distributors/logins/{login_id}")
+def update_login(login_id: str, req: LoginUpdate, admin: dict = Depends(require_superadmin)):
+    try:
+        distributor_repo.set_active(login_id, req.is_active)
+    except PartnerError as e:
+        raise _http(e)
+    logger.info("Distributor login %s active=%s by %s", login_id, req.is_active, caller_user_id(admin))
+    return {"success": True}
+
+
 @router.post("/admin/pins")
 async def create_pin(req: PinRequest, admin: dict = Depends(require_admin)):
     """Issue a PIN for a distributor. The PIN is returned here and never again."""
@@ -88,9 +219,9 @@ async def create_pin(req: PinRequest, admin: dict = Depends(require_admin)):
     for value in (req.expires_at, req.code_expires_at):
         if value and value <= now:
             raise HTTPException(400, "Expiry dates must be in the future")
-    account = partner_repo.partner_account(req.partner_id)
+    account = distributor_repo.company(req.partner_id)
     if not account:
-        raise HTTPException(404, "That distributor partner account does not exist or is inactive")
+        raise HTTPException(404, "That distributor does not exist")
 
     rules = req.model_dump(exclude={"partner_id"})
     rules["discount_value"] = round(req.discount_value, 2)
@@ -182,7 +313,7 @@ def _contact(fields: dict) -> dict:
         raise HTTPException(400, "A first name in Latin letters is required")
     if "last_name" in out and not promo.affiliate_initials("x", out["last_name"]):
         raise HTTPException(400, "A last name of at least 2 Latin letters is required")
-    if "email" in out and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", out["email"] or ""):
+    if "email" in out and not _EMAIL.fullmatch(out["email"] or ""):
         raise HTTPException(400, "A valid email is required")
     if "phone" in out and not 8 <= len(re.sub(r"\D", "", out["phone"] or "")) <= 15:
         raise HTTPException(400, "A valid phone number is required")
@@ -206,15 +337,13 @@ class AffiliateUpdate(BaseModel):
 
 
 @router.get("/me")
-async def me(payload: dict = Depends(require_auth)):
+async def me(caller: dict = Depends(partner_caller)):
     """Who is signed in, and which distributors they may open."""
-    user_id = caller_user_id(payload)
-    account = partner_repo.partner_account(user_id)
-    if account:
-        own = {"id": account["id"], "company_name": account["company_name"]}
+    if "distributor" in caller:
+        own = {k: caller["distributor"][k] for k in ("id", "company_name")}
         return {"success": True, "superadmin": False, "distributors": [own]}
-    if partner_repo.superadmin_account(user_id):
-        return {"success": True, "superadmin": True, "distributors": partner_repo.distributors()}
+    if partner_repo.superadmin_account(caller_user_id(caller)):
+        return {"success": True, "superadmin": True, "distributors": distributor_repo.companies()}
     raise HTTPException(status_code=403, detail="Distributor partner access required")
 
 

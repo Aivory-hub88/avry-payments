@@ -1,8 +1,8 @@
 """
 Storage for the distributor affiliate programme: PINs, affiliates and their codes.
 
-A distributor is a company: every `partner` login with the same company name
-shares its PIN, affiliates and numbers (the same rule `partner_emails` uses).
+A distributor is a company: every login with the same company name shares its
+PIN, affiliates and numbers. The logins themselves are in distributor_repo.
 """
 
 from __future__ import annotations
@@ -64,23 +64,7 @@ def _pin_row(r) -> Dict[str, Any]:
     }
 
 
-# ── Partner accounts (avry-backend's identity.users, same database) ──────────
-
-def partner_account(user_id: Optional[str]) -> Optional[Dict[str, str]]:
-    """The active partner login behind `user_id`, else None."""
-    if not user_id:
-        return None
-    with pg.cursor(commit=False) as cur:
-        cur.execute(
-            "SELECT id::text, lower(email), company_name FROM identity.users "
-            "WHERE id::text = %s AND account_type = 'partner' AND is_active",
-            (user_id,),
-        )
-        r = cur.fetchone()
-    if not r or not (r[2] or "").strip():
-        return None
-    return {"id": r[0], "email": r[1], "company_name": r[2].strip()}
-
+# ── Aivory superadmins (avry-backend's identity.users, same database) ─────────
 
 def superadmin_account(user_id: Optional[str]) -> Optional[Dict[str, str]]:
     """The active Aivory superadmin behind `user_id`, else None."""
@@ -94,18 +78,6 @@ def superadmin_account(user_id: Optional[str]) -> Optional[Dict[str, str]]:
         )
         r = cur.fetchone()
     return {"id": r[0], "email": r[1]} if r else None
-
-
-def distributors() -> List[Dict[str, str]]:
-    """Every distributor company, represented by one of its active partner logins."""
-    with pg.cursor(commit=False) as cur:
-        cur.execute(
-            "SELECT DISTINCT ON (lower(trim(company_name))) id::text, trim(company_name) "
-            "FROM identity.users WHERE account_type = 'partner' AND is_active "
-            "AND trim(COALESCE(company_name, '')) <> '' "
-            "ORDER BY lower(trim(company_name)), id"
-        )
-        return [{"id": r[0], "company_name": r[1]} for r in cur.fetchall()]
 
 
 # ── PINs ─────────────────────────────────────────────────────────────────────

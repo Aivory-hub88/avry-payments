@@ -297,6 +297,45 @@ CREATE TABLE IF NOT EXISTS billing.partner_payouts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS partner_payouts_month_idx
     ON billing.partner_payouts (lower(company_name), month);
+
+-- Logins for partner.aivory.uk. Deliberately not identity.users: these open the
+-- partner dashboard only (see distributor_repo.py).
+CREATE TABLE IF NOT EXISTS billing.distributor_logins (
+    id               TEXT PRIMARY KEY,
+    company_name     TEXT NOT NULL,
+    email            TEXT NOT NULL UNIQUE CHECK (email = lower(email)),
+    password_hash    TEXT NOT NULL,
+    password_salt    TEXT NOT NULL,
+    is_active        BOOLEAN NOT NULL DEFAULT true,
+    failed_attempts  INTEGER NOT NULL DEFAULT 0,
+    locked_until     TIMESTAMPTZ,
+    last_login_at    TIMESTAMPTZ,
+    created_by_email TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS billing.distributor_sessions (
+    token_hash TEXT PRIMARY KEY,
+    login_id   TEXT NOT NULL REFERENCES billing.distributor_logins (id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS distributor_sessions_login_idx
+    ON billing.distributor_sessions (login_id);
+CREATE TABLE IF NOT EXISTS billing.distributor_passkeys (
+    credential_id TEXT PRIMARY KEY,
+    login_id      TEXT NOT NULL REFERENCES billing.distributor_logins (id) ON DELETE CASCADE,
+    public_key    TEXT NOT NULL,
+    sign_count    BIGINT NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS distributor_passkeys_login_idx
+    ON billing.distributor_passkeys (login_id);
+-- Passkey challenges already redeemed, so each works once.
+CREATE TABLE IF NOT EXISTS billing.distributor_used_challenges (
+    jti        TEXT PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);
 """
 
 
