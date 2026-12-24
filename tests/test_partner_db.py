@@ -13,6 +13,7 @@ pytestmark = pytest.mark.skipif(not DB, reason="PROMO_TEST_DATABASE_URL not set"
 
 API = "/api/v1/payments/partner"
 ADMIN = {"user_id": "adm", "email": "ops@aivory.id", "account_type": "superadmin"}
+CONTACT = {"email": "budi@example.com", "phone": "+62 812-0000-1111"}
 
 
 @pytest.fixture()
@@ -70,7 +71,7 @@ def _pin(**over):
 
 
 def _create(client, pin, name="Budi Santoso"):
-    return client.post(f"{API}/affiliates", json={"pin": pin, "name": name})
+    return client.post(f"{API}/affiliates", json={"pin": pin, "name": name, **CONTACT})
 
 
 def _wrong(pin):
@@ -180,8 +181,8 @@ def test_superadmin_opens_any_distributor_and_nobody_else_can_choose(db):
 
     # The PIN is still required, and the code records who really created it.
     url = f"{API}/affiliates?partner_id=p1"
-    assert boss.post(url, json={"pin": _wrong(pin["pin"]), "name": "Budi"}).status_code == 403
-    aff = boss.post(url, json={"pin": pin["pin"], "name": "Budi"}).json()["affiliate"]
+    assert boss.post(url, json={"pin": _wrong(pin["pin"]), "name": "Budi", **CONTACT}).status_code == 403
+    aff = boss.post(url, json={"pin": pin["pin"], "name": "Budi", **CONTACT}).json()["affiliate"]
     from app.database import promo_repo
 
     code = promo_repo.get(aff["code"])
@@ -204,3 +205,23 @@ def test_superadmin_opens_any_distributor_and_nobody_else_can_choose(db):
         c = _client({"user_id": uid, "account_type": "superadmin"})
         assert c.get(f"{API}/me").status_code == 403
         assert c.get(f"{API}/overview?partner_id=p1").status_code == 403
+
+
+def test_contact_details_are_required(db):
+    pin, partner = _pin()["pin"], _partner("p1")
+    url, ok = f"{API}/affiliates", {"pin": pin, "name": "Budi", **CONTACT}
+    for bad in ({"email": None}, {"email": " "}, {"email": "budi"}, {"phone": None},
+                {"phone": ""}, {"phone": "12-34"}, {"name": " "}):
+        assert partner.post(url, json={**ok, **bad}).status_code in (400, 422), bad
+    for field in ("email", "phone"):
+        assert partner.post(url, json={k: v for k, v in ok.items() if k != field}).status_code == 422
+    assert partner.get(f"{API}/overview").json()["affiliates"] == []
+
+    aff = partner.post(url, json=ok).json()["affiliate"]
+    assert (aff["email"], aff["phone"]) == (CONTACT["email"], CONTACT["phone"])
+    one = f"{url}/{aff['id']}"
+    assert partner.patch(one, json={"phone": ""}).status_code == 400
+    assert partner.patch(one, json={"email": None}).status_code == 400
+    # Switching a code off says nothing about contacts, so it still works alone.
+    assert partner.patch(one, json={"active": False}).status_code == 200
+    assert partner.patch(one, json={"phone": "0813 0000 2222"}).status_code == 200

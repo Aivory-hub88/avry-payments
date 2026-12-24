@@ -9,6 +9,7 @@ Aivory superadmins may use it too, naming the distributor with `partner_id`.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -123,15 +124,27 @@ def _clean(value: Optional[str]) -> Optional[str]:
     return " ".join((value or "").split()) or None
 
 
+def _contact(fields: dict) -> dict:
+    """Tidy whichever contact fields are given. None of them may be left empty."""
+    out = {k: _clean(v) for k, v in fields.items()}
+    if "name" in out and len(out["name"] or "") < 2:
+        raise HTTPException(400, "Affiliate name is required")
+    if "email" in out and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", out["email"] or ""):
+        raise HTTPException(400, "A valid email is required")
+    if "phone" in out and not 8 <= len(re.sub(r"\D", "", out["phone"] or "")) <= 15:
+        raise HTTPException(400, "A valid phone number is required")
+    return out
+
+
 class AffiliateRequest(BaseModel):
     pin: str = Field(..., pattern=rf"^\d{{{PIN_LENGTH}}}$")
-    name: str = Field(..., min_length=2, max_length=120)
-    email: Optional[str] = Field(None, max_length=200)
-    phone: Optional[str] = Field(None, max_length=40)
+    name: str = Field(..., max_length=120)
+    email: str = Field(..., max_length=200)
+    phone: str = Field(..., max_length=40)
 
 
 class AffiliateUpdate(BaseModel):
-    name: Optional[str] = Field(None, min_length=2, max_length=120)
+    name: Optional[str] = Field(None, max_length=120)
     email: Optional[str] = Field(None, max_length=200)
     phone: Optional[str] = Field(None, max_length=40)
     active: Optional[bool] = None
@@ -182,13 +195,11 @@ async def overview(account: dict = Depends(require_partner)):
 
 @router.post("/affiliates")
 async def create_affiliate(req: AffiliateRequest, account: dict = Depends(require_partner)):
-    name = _clean(req.name)
-    if not name or len(name) < 2:
-        raise HTTPException(400, "Affiliate name is required")
+    contact = _contact({"name": req.name, "email": req.email, "phone": req.phone})
     try:
         pin_id = partner_repo.check_pin(account["company_name"], req.pin)
         affiliate_id = partner_repo.create_affiliate(
-            pin_id, account, name, _clean(req.email), _clean(req.phone)
+            pin_id, account, contact["name"], contact["email"], contact["phone"]
         )
     except PartnerError as e:
         raise _http(e)
@@ -205,13 +216,7 @@ async def update_affiliate(
     affiliate_id: str, req: AffiliateUpdate, account: dict = Depends(require_partner)
 ):
     fields = {k: getattr(req, k) for k in req.model_fields_set}
-    for k in ("email", "phone"):
-        if k in fields:
-            fields[k] = _clean(fields[k])
-    if "name" in fields:
-        fields["name"] = _clean(fields["name"])
-        if not fields["name"]:
-            raise HTTPException(400, "Affiliate name is required")
+    fields.update(_contact({k: v for k, v in fields.items() if k != "active"}))
     try:
         partner_repo.update_affiliate(
             account["company_name"], affiliate_id, fields, by_aivory="actor_id" in account
