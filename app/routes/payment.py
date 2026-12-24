@@ -16,6 +16,7 @@ Authorisation rules
 
 import logging
 import re
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -835,6 +836,23 @@ async def list_pending_manual_payments(_admin: dict = Depends(require_admin)):
     return {"success": True, "payments": rows, "total": total}
 
 
+@asynccontextmanager
+async def _manual_decision(order_id: str):
+    """
+    The row lock for an admin's decision, taken behind the per-order asyncio
+    lock. Without that queue a second click would wait on Postgres
+    synchronously and freeze the whole service while the first one is granting.
+    """
+    async with midtrans_service.order_lock(order_id):
+        try:
+            with payment_repo.SettlementLock(order_id) as lock:
+                yield lock
+        except payment_repo.SettlementBusy:
+            raise HTTPException(
+                status_code=409, detail="This order is being processed. Try again in a moment."
+            )
+
+
 @router.post("/manual/{order_id}/approve")
 async def approve_manual_payment(
     order_id: str,
@@ -865,13 +883,14 @@ async def approve_manual_payment(
     conflict: Optional[str] = None
     grant_failed = False
 
-    with payment_repo.SettlementLock(order_id) as lock:
+    async with _manual_decision(order_id) as lock:
         locked = lock.record
         if not locked:
             conflict = "missing"
         elif locked.get("granted_at"):
             already_granted = True
-        elif locked.get("status") not in (MANUAL_PENDING_STATUS, "pending"):
+        # A failed grant is retried by approving again; granting is idempotent.
+        elif locked.get("status") not in (MANUAL_PENDING_STATUS, "pending", "paid_grant_failed"):
             conflict = f"Order is {locked.get('status')}, not awaiting verification"
         else:
             granted, detail = await apply_entitlement(
@@ -890,6 +909,7 @@ async def approve_manual_payment(
                         "approved_by": _caller_user_id(admin),
                         "reason": (request.reason if request else None),
                     },
+                    grant_error=None,
                 )
                 payment_repo.assign_invoice_number(lock)
                 settled_record = dict(lock.record or locked)
@@ -943,7 +963,7 @@ async def reject_manual_payment(
     if not str(record.get("payment_method") or "").startswith("manual_"):
         raise HTTPException(status_code=400, detail="Not a manual payment")
 
-    with payment_repo.SettlementLock(order_id) as lock:
+    async with _manual_decision(order_id) as lock:
         locked = lock.record
         if not locked:
             raise HTTPException(status_code=404, detail="Unknown order")

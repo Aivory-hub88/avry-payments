@@ -664,8 +664,8 @@ class MidtransPaymentService:
             return False
         return True
 
-    # One asyncio lock per order, shared by the webhook and the browser confirm
-    # call. SettlementLock waits on Postgres synchronously, so if a second
+    # One asyncio lock per order, shared by the webhook, the browser confirm call
+    # and an admin deciding a manual payment. SettlementLock waits on Postgres synchronously, so if a second
     # attempt reached it while the first was suspended on the entitlement HTTP
     # call, the whole event loop would block and the first could never resume.
     # Queueing here instead lets the waiter yield to the loop.
@@ -674,7 +674,7 @@ class MidtransPaymentService:
     )
 
     @classmethod
-    def _order_lock(cls, order_id: str) -> asyncio.Lock:
+    def order_lock(cls, order_id: str) -> asyncio.Lock:
         lock = cls._order_locks.get(order_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -684,10 +684,10 @@ class MidtransPaymentService:
     async def settle_order(
         self, order_id: str, expected_user_id: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Settle `order_id`, one attempt at a time per order (see _order_lock)."""
+        """Settle `order_id`, one attempt at a time per order (see order_lock)."""
         from app.database import payment_repo
 
-        async with self._order_lock(order_id):
+        async with self.order_lock(order_id):
             try:
                 return await self._settle_order_locked(order_id, expected_user_id)
             except payment_repo.SettlementBusy:
