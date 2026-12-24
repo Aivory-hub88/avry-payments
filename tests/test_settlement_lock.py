@@ -7,8 +7,8 @@ from app.services.payment_gateway import midtrans_service as svc
 
 
 def test_order_lock_is_shared_per_order():
-    assert svc._order_lock("a") is svc._order_lock("a")
-    assert svc._order_lock("a") is not svc._order_lock("b")
+    assert svc.order_lock("a") is svc.order_lock("a")
+    assert svc.order_lock("a") is not svc.order_lock("b")
 
 
 @pytest.mark.asyncio
