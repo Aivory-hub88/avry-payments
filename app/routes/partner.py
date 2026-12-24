@@ -1,0 +1,197 @@
+"""
+Distributor affiliate programme.
+
+`/partner/admin/*` is for Aivory admins (issue and revoke PINs). Everything else
+under `/partner` is for distributor partner accounts, scoped to their company.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
+
+from app.auth import caller_user_id, require_admin, require_auth
+from app.database import partner_repo
+from app.database.partner_repo import PIN_LENGTH, PartnerError
+from app.services import pricing, promo
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/payments/partner", tags=["partner"])
+
+
+def _http(e: PartnerError) -> HTTPException:
+    return HTTPException(status_code=e.status, detail={"error": e.message, "reason": e.reason})
+
+
+async def require_partner(payload: dict = Depends(require_auth)) -> dict:
+    """An active partner login, checked against the account record, not the token."""
+    account = partner_repo.partner_account(caller_user_id(payload))
+    if not account:
+        raise HTTPException(status_code=403, detail="Distributor partner access required")
+    return account
+
+
+# ── Admin ────────────────────────────────────────────────────────────────────
+
+class PinRequest(BaseModel):
+    partner_id: str = Field(..., max_length=128)
+    discount_type: str
+    discount_value: float = Field(..., gt=0)
+    products: Optional[List[str]] = None
+    max_affiliates: int = Field(..., ge=1, le=1000)
+    max_customers: Optional[int] = Field(None, ge=1, description="Per code; blank = unlimited")
+    expires_at: Optional[AwareDatetime] = Field(None, description="Last moment the PIN creates codes")
+    code_expires_at: Optional[AwareDatetime] = Field(None, description="Expiry of codes it creates")
+
+    @field_validator("discount_type")
+    @classmethod
+    def _type(cls, v: str) -> str:
+        if v not in ("percent", "fixed_usd"):
+            raise ValueError("discount_type must be 'percent' or 'fixed_usd'")
+        return v
+
+
+class RevokeRequest(BaseModel):
+    deactivate_codes: bool = False
+
+
+@router.post("/admin/pins")
+async def create_pin(req: PinRequest, admin: dict = Depends(require_admin)):
+    """Issue a PIN for a distributor. The PIN is returned here and never again."""
+    if req.discount_type == "percent" and req.discount_value > promo.MAX_PERCENT:
+        raise HTTPException(400, f"A percentage discount can be at most {promo.MAX_PERCENT}%")
+    for p in req.products or []:
+        if p.startswith("wallet_topup") or not (pricing.is_sellable(p) or p.endswith("_")):
+            raise HTTPException(400, f"Unknown product: {p}")
+    now = datetime.now(timezone.utc)
+    for value in (req.expires_at, req.code_expires_at):
+        if value and value <= now:
+            raise HTTPException(400, "Expiry dates must be in the future")
+    account = partner_repo.partner_account(req.partner_id)
+    if not account:
+        raise HTTPException(404, "That distributor partner account does not exist or is inactive")
+
+    rules = req.model_dump(exclude={"partner_id"})
+    rules["discount_value"] = round(req.discount_value, 2)
+    rules["products"] = req.products or None
+    pin = partner_repo.create_pin(
+        account["company_name"], account["id"], rules,
+        caller_user_id(admin), admin.get("email"),
+    )
+    logger.info("Partner PIN %s issued for %s by %s", pin["id"], account["company_name"], caller_user_id(admin))
+    return {"success": True, "pin": pin}
+
+
+@router.get("/admin/pins")
+async def list_pins(_admin: dict = Depends(require_admin)):
+    return {"success": True, "pins": partner_repo.list_pins()}
+
+
+@router.post("/admin/pins/{pin_id}/revoke")
+async def revoke_pin(pin_id: str, req: RevokeRequest, admin: dict = Depends(require_admin)):
+    try:
+        deactivated = partner_repo.revoke_pin(pin_id, req.deactivate_codes)
+    except PartnerError as e:
+        raise _http(e)
+    logger.info("Partner PIN %s revoked by %s (%d codes off)", pin_id, caller_user_id(admin), deactivated)
+    return {"success": True, "deactivated_codes": deactivated}
+
+
+# ── Partner ──────────────────────────────────────────────────────────────────
+
+def _clean(value: Optional[str]) -> Optional[str]:
+    return " ".join((value or "").split()) or None
+
+
+class AffiliateRequest(BaseModel):
+    pin: str = Field(..., pattern=rf"^\d{{{PIN_LENGTH}}}$")
+    name: str = Field(..., min_length=2, max_length=120)
+    email: Optional[str] = Field(None, max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+
+
+class AffiliateUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=120)
+    email: Optional[str] = Field(None, max_length=200)
+    phone: Optional[str] = Field(None, max_length=40)
+    active: Optional[bool] = None
+
+
+@router.get("/overview")
+async def overview(account: dict = Depends(require_partner)):
+    company = account["company_name"]
+    rows = partner_repo.affiliates(company)
+    pin = partner_repo.live_pin(company)
+    if pin:
+        # What the distributor needs to know about its permission, not the record.
+        pin = {k: pin[k] for k in (
+            "discount_type", "discount_value", "products", "max_affiliates",
+            "used_affiliates", "max_customers", "expires_at", "code_expires_at", "locked_until",
+        )}
+    applied = sum(r["applied_users"] for r in rows)
+    paid = sum(r["paid_users"] for r in rows)
+    return {
+        "success": True,
+        "company_name": company,
+        "pin": pin,
+        "totals": {
+            "affiliates": len(rows),
+            "active_affiliates": sum(1 for r in rows if r["active"]),
+            "applied_users": applied,
+            "checkout_users": sum(r["checkout_users"] for r in rows),
+            "paid_users": paid,
+            "revenue_usd": round(sum(r["revenue_usd"] for r in rows), 2),
+            "conversion_rate": round(paid / applied, 4) if applied else 0.0,
+        },
+        "affiliates": rows,
+    }
+
+
+@router.post("/affiliates")
+async def create_affiliate(req: AffiliateRequest, account: dict = Depends(require_partner)):
+    name = _clean(req.name)
+    if not name or len(name) < 2:
+        raise HTTPException(400, "Affiliate name is required")
+    try:
+        pin_id = partner_repo.check_pin(account["company_name"], req.pin)
+        affiliate_id = partner_repo.create_affiliate(
+            pin_id, account, name, _clean(req.email), _clean(req.phone)
+        )
+    except PartnerError as e:
+        raise _http(e)
+    row = next(r for r in partner_repo.affiliates(account["company_name"]) if r["id"] == affiliate_id)
+    logger.info("Affiliate %s created by partner %s", affiliate_id, account["id"])
+    return {"success": True, "affiliate": row}
+
+
+@router.patch("/affiliates/{affiliate_id}")
+async def update_affiliate(
+    affiliate_id: str, req: AffiliateUpdate, account: dict = Depends(require_partner)
+):
+    fields = {k: getattr(req, k) for k in req.model_fields_set}
+    for k in ("email", "phone"):
+        if k in fields:
+            fields[k] = _clean(fields[k])
+    if "name" in fields:
+        fields["name"] = _clean(fields["name"])
+        if not fields["name"]:
+            raise HTTPException(400, "Affiliate name is required")
+    try:
+        partner_repo.update_affiliate(account["company_name"], affiliate_id, fields)
+    except PartnerError as e:
+        raise _http(e)
+    return {"success": True}
+
+
+@router.get("/affiliates/{affiliate_id}/leads")
+async def affiliate_leads(affiliate_id: str, account: dict = Depends(require_partner)):
+    try:
+        leads = partner_repo.affiliate_leads(account["company_name"], affiliate_id)
+    except PartnerError as e:
+        raise _http(e)
+    return {"success": True, "leads": leads}

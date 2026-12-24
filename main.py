@@ -54,6 +54,7 @@ app.add_middleware(
 try:
     from app.routes.payment import router as payment_router
     from app.routes.promo import router as promo_router
+    from app.routes.partner import router as partner_router
     from app.routes.reporting import router as reporting_router
     from app.routes.wallet import router as wallet_router
 
@@ -61,6 +62,7 @@ try:
     app.include_router(wallet_router)
     app.include_router(reporting_router)
     app.include_router(promo_router)
+    app.include_router(partner_router)
     logger.info("Payment, wallet and reporting routes registered")
 except Exception as e:
     logger.error("Could not import payment routes: %s", e)

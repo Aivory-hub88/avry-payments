@@ -19,7 +19,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth import caller_user_id, require_admin
-from app.database import promo_repo
+from app.database import partner_repo, promo_repo
 from app.services import pricing, promo
 
 logger = logging.getLogger(__name__)
@@ -336,6 +336,7 @@ async def regenerate(code: str, req: RegenerateRequest, admin: dict = Depends(re
             "created_by_email": admin.get("email"),
         }])
         if created:
+            partner_repo.carry_affiliate(old["code"], created[0])
             break
     if not created:
         raise HTTPException(status_code=409, detail="That code already exists")

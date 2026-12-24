@@ -1,0 +1,167 @@
+"""
+Distributor affiliate programme against a real Postgres.
+
+Skipped unless PROMO_TEST_DATABASE_URL points at a throwaway database: tables
+are created there and truncated.
+"""
+import os
+
+import pytest
+
+DB = os.getenv("PROMO_TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not DB, reason="PROMO_TEST_DATABASE_URL not set")
+
+API = "/api/v1/payments/partner"
+ADMIN = {"user_id": "adm", "email": "ops@aivory.id", "account_type": "superadmin"}
+
+
+@pytest.fixture()
+def db(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", DB)
+    from app.database import pg
+
+    with pg.cursor() as cur:
+        cur.execute("CREATE SCHEMA IF NOT EXISTS identity")
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS identity.users (id TEXT PRIMARY KEY, email TEXT, "
+            "account_type TEXT, company_name TEXT, is_active BOOLEAN DEFAULT true)"
+        )
+        cur.execute(
+            "TRUNCATE billing.partner_affiliates, billing.partner_pins, billing.promo_codes, "
+            "billing.promo_code_events, billing.payment_orders, identity.users"
+        )
+        cur.execute(
+            "INSERT INTO identity.users (id, email, account_type, company_name) VALUES "
+            "('p1','a@nusa.id','partner','PT Nusantara'), "
+            "('p2','b@nusa.id','partner','pt nusantara'), "
+            "('p3','c@jaya.id','partner','PT Jaya'), "
+            "('u1','free@x.id','free',NULL)"
+        )
+    return pg
+
+
+def _client(caller):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.auth import require_auth
+    from app.routes.partner import router
+    from app.routes.promo import router as promo_router
+
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(promo_router)
+    app.dependency_overrides[require_auth] = lambda: caller
+    return TestClient(app)
+
+
+def _partner(user_id):
+    return _client({"user_id": user_id, "account_type": "partner"})
+
+
+def _pin(**over):
+    body = {"partner_id": "p1", "discount_type": "percent", "discount_value": 15,
+            "max_affiliates": 2, **over}
+    r = _client(ADMIN).post(f"{API}/admin/pins", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["pin"]
+
+
+def _create(client, pin, name="Budi Santoso"):
+    return client.post(f"{API}/affiliates", json={"pin": pin, "name": name})
+
+
+def _wrong(pin):
+    return "000000" if pin != "000000" else "111111"
+
+
+def test_only_partners_and_admins_get_in(db):
+    assert _partner("u1").get(f"{API}/overview").status_code == 403
+    assert _partner("p1").get(f"{API}/admin/pins").status_code == 403
+    r = _client(ADMIN).post(f"{API}/admin/pins", json={
+        "partner_id": "u1", "discount_type": "percent", "discount_value": 5, "max_affiliates": 1})
+    assert r.status_code == 404
+
+
+def test_pin_gates_creation_fixes_the_rules_and_caps_the_count(db):
+    pin = _pin()
+    partner = _partner("p1")
+    assert _create(partner, _wrong(pin["pin"])).json()["detail"]["reason"] == "wrong_pin"
+
+    first = _create(partner, pin["pin"]).json()["affiliate"]
+    assert first["code"].startswith("BUDISANTOSO-") and first["active"]
+    from app.database import promo_repo
+
+    code = promo_repo.get(first["code"])
+    assert (code["discount_type"], code["discount_value"], code["per_user_limit"]) == ("percent", 15.0, 1)
+    assert code["affiliate_company"] == "PT Nusantara" and code["affiliate_partner_id"] == "p1"
+
+    # A second login of the same company shares the PIN, list and quota.
+    assert _create(_partner("p2"), pin["pin"], "Sari").status_code == 200
+    r = _create(partner, pin["pin"], "Third")
+    assert r.status_code == 409 and r.json()["detail"]["reason"] == "quota_reached"
+
+    view = _partner("p2").get(f"{API}/overview").json()
+    assert view["totals"]["affiliates"] == 2 and view["pin"]["used_affiliates"] == 2
+    assert "pin_hash" not in view["pin"]
+
+    # Another distributor sees none of it and cannot use the PIN.
+    other = _partner("p3")
+    assert other.get(f"{API}/overview").json()["affiliates"] == []
+    assert _create(other, pin["pin"]).json()["detail"]["reason"] == "no_pin"
+    assert other.get(f"{API}/affiliates/{first['id']}/leads").status_code == 404
+    assert other.patch(f"{API}/affiliates/{first['id']}", json={"active": False}).status_code == 404
+
+
+def test_wrong_pins_lock_and_a_new_pin_replaces_the_old(db):
+    pin = _pin()
+    partner = _partner("p1")
+    codes = [_create(partner, _wrong(pin["pin"])).status_code for _ in range(5)]
+    assert codes == [403, 403, 403, 403, 429]
+    assert _create(partner, pin["pin"]).status_code == 429
+
+    fresh = _pin()
+    assert _create(partner, fresh["pin"]).status_code == 200
+    listed = _client(ADMIN).get(f"{API}/admin/pins").json()["pins"]
+    assert [bool(p["revoked_at"]) for p in listed] == [False, True]
+    assert all("pin" not in p and "pin_hash" not in p for p in listed)
+
+
+def test_conversions_follow_the_affiliate_across_a_regenerated_code(db):
+    pin = _pin()
+    partner = _partner("p1")
+    aff = _create(partner, pin["pin"]).json()["affiliate"]
+    from app.database import promo_repo
+
+    promo_repo.record_apply(aff["code"], "c1", "customer@x.id", "business", True, None)
+    r = _client(ADMIN).post(f"/api/v1/payments/promo/admin/{aff['code']}/regenerate", json={})
+    new_code = r.json()["code"]
+    with db.cursor() as cur:
+        cur.execute(
+            "INSERT INTO billing.payment_orders (order_id, payment_id, user_id, product, "
+            "amount_usd, status, customer_email, promo_code) "
+            "VALUES ('o1','y1','c2','business',84,'paid','buyer@x.id',%s)",
+            (new_code,),
+        )
+    (row,) = partner.get(f"{API}/overview").json()["affiliates"]
+    assert row["code"] == new_code
+    assert (row["applied_users"], row["paid_users"], row["revenue_usd"]) == (2, 1, 84.0)
+
+    leads = partner.get(f"{API}/affiliates/{aff['id']}/leads").json()["leads"]
+    assert [(l["email"], l["stage"]) for l in leads] == [
+        ("bu***@x.id", "paid"), ("cu***@x.id", "applied")]
+
+
+def test_partner_cannot_undo_an_admin_switch_off(db):
+    pin = _pin()
+    partner = _partner("p1")
+    url = f"{API}/affiliates/{_create(partner, pin['pin']).json()['affiliate']['id']}"
+
+    assert partner.patch(url, json={"active": False}).status_code == 200
+    assert partner.patch(url, json={"active": True}).status_code == 200
+
+    r = _client(ADMIN).post(f"{API}/admin/pins/{pin['id']}/revoke", json={"deactivate_codes": True})
+    assert r.json()["deactivated_codes"] == 1
+    r = partner.patch(url, json={"active": True})
+    assert r.status_code == 409 and r.json()["detail"]["reason"] == "disabled_by_aivory"
+    assert _create(partner, pin["pin"]).json()["detail"]["reason"] == "no_pin"
