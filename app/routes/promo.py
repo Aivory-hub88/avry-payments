@@ -315,7 +315,10 @@ async def regenerate(code: str, req: RegenerateRequest, admin: dict = Depends(re
     else:
         # Same affiliate prefix as a generated code; for a custom code, its own
         # spelling, so AIVORY-TEST99 becomes AIVORY-TEST99-K7M2Q9XA.
-        prefix = promo.affiliate_prefix(old["affiliate_name"], old["affiliate_company"])
+        if old["campaign"] == "distributor":
+            prefix = promo.affiliate_initials(old["affiliate_name"])
+        else:
+            prefix = promo.affiliate_prefix(old["affiliate_name"], old["affiliate_company"])
         prefix = prefix or old["code"][:23]
         new_codes = [promo.generate_code(prefix) for _ in range(3)]
 

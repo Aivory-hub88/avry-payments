@@ -92,7 +92,7 @@ def test_pin_gates_creation_fixes_the_rules_and_caps_the_count(db):
     assert _create(partner, _wrong(pin["pin"])).json()["detail"]["reason"] == "wrong_pin"
 
     first = _create(partner, pin["pin"]).json()["affiliate"]
-    assert first["code"].startswith("BUDISANTOSO-") and first["active"]
+    assert first["code"].startswith("BSO-") and first["active"]
     from app.database import promo_repo
 
     code = promo_repo.get(first["code"])
@@ -139,6 +139,7 @@ def test_conversions_follow_the_affiliate_across_a_regenerated_code(db):
     promo_repo.record_apply(aff["code"], "c1", "customer@x.id", "business", True, None)
     r = _client(ADMIN).post(f"/api/v1/payments/promo/admin/{aff['code']}/regenerate", json={})
     new_code = r.json()["code"]
+    assert new_code.split("-")[0] == aff["code"].split("-")[0]  # still the affiliate's initials
     with db.cursor() as cur:
         cur.execute(
             "INSERT INTO billing.payment_orders (order_id, payment_id, user_id, product, "

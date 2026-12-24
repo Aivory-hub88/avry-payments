@@ -198,3 +198,20 @@ def test_affiliate_key_keeps_different_affiliates_apart():
 def test_a_full_discount_is_free_only_when_allowed():
     assert pricing.resolve_charge("credits_1000", 15.0, allow_free=True) == (0.0, 0)
     assert promo.compute_discount_usd(20.0, "percent", 100) == 20.0
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Budi Santoso", "BSO"),
+    ("Sari Dewi", "SDI"),
+    ("Andi Putra Wijaya", "APW"),
+    ("Raden Mas Agus Salim", "RMA"),
+    ("budi", "BDI"),
+    ("Al", "AL"),
+    ("Li X", "LX"),
+    ("Nur'aini José", "NJE"),
+    ("李明", ""),
+    (None, ""),
+])
+def test_affiliate_initials(name, expected):
+    assert promo.affiliate_initials(name) == expected
+    promo.normalize_code(promo.generate_code(expected))
