@@ -243,3 +243,18 @@ def test_renaming_keeps_the_code(db):
     row = partner.get(f"{API}/overview").json()["affiliates"][0]
     assert (row["name"], row["code"]) == ("Budi Wijaya", aff["code"])
     assert promo_repo.get(aff["code"])["affiliate_name"] == "Budi Wijaya"
+
+
+def test_admins_see_every_distributors_affiliates(db):
+    one, two = _partner("p1"), _partner("p3")
+    assert _create(one, _pin()["pin"]).status_code == 200
+    assert _create(two, _pin(partner_id="p3")["pin"], "Sari Dewi").status_code == 200
+
+    rows = _client(ADMIN).get(f"{API}/admin/affiliates").json()["affiliates"]
+    assert {(r["company_name"], r["name"]) for r in rows} == {
+        ("PT Nusantara", "Budi Santoso"), ("PT Jaya", "Sari Dewi")}
+    assert all(r["email"] == CONTACT["email"] and r["phone"] == CONTACT["phone"] for r in rows)
+
+    # A distributor gets neither the full list nor anyone else's rows.
+    assert one.get(f"{API}/admin/affiliates").status_code == 403
+    assert [r["name"] for r in one.get(f"{API}/overview").json()["affiliates"]] == ["Budi Santoso"]
