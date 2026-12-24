@@ -263,7 +263,7 @@ def create_affiliate(pin_id: str, account: Dict[str, str], name: str,
 
     company = promo_repo.canonical_affiliate("affiliate_company", account["company_name"])
     affiliate_id = uuid.uuid4().hex
-    prefix = promo.affiliate_prefix(name, None)
+    prefix = promo.affiliate_initials(name)
     with pg.cursor() as cur:
         cur.execute(
             f"SELECT {_PIN_COLUMNS} FROM billing.partner_pins WHERE id = %s FOR UPDATE",

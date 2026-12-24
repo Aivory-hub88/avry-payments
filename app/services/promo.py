@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -210,3 +211,19 @@ def affiliate_prefix(name: Optional[str], company: Optional[str]) -> str:
         if len(joined) >= 2:
             return joined
     return ""
+
+
+def affiliate_initials(name: Optional[str]) -> str:
+    """
+    A three-letter prefix for a distributor's affiliate, short enough to read
+    out: the initials, topped up from the end of the last word. "Budi Santoso"
+    -> "BSO", "Andi Putra Wijaya" -> "APW", "Budi" -> "BDI". Two people can
+    share one; the random part of the code is what tells them apart.
+    """
+    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    words = re.findall(r"[A-Z0-9]+", re.sub(r"['’]", "", plain.upper()))
+    if not words:
+        return ""
+    initials = "".join(w[0] for w in words)[:3]
+    missing = 3 - len(initials)
+    return initials + (words[-1][1:][-missing:] if missing else "")
