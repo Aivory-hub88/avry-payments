@@ -200,18 +200,17 @@ def test_a_full_discount_is_free_only_when_allowed():
     assert promo.compute_discount_usd(20.0, "percent", 100) == 20.0
 
 
-@pytest.mark.parametrize("name, expected", [
-    ("Budi Santoso", "BSO"),
-    ("Sari Dewi", "SDI"),
-    ("Andi Putra Wijaya", "APW"),
-    ("Raden Mas Agus Salim", "RMA"),
-    ("budi", "BDI"),
-    ("Al", "AL"),
-    ("Li X", "LX"),
-    ("Nur'aini José", "NJE"),
-    ("李明", ""),
-    (None, ""),
+@pytest.mark.parametrize("first, last, expected", [
+    ("Budi", "Santoso", "BSO"),
+    ("sari", "dewi", "SDI"),
+    ("Andi", "Putra Wijaya", "APA"),
+    ("Jet", "Li", "JLI"),
+    ("Nur'aini", "José", "NJE"),
+    ("Budi", "S.", ""),
+    ("Budi", "", ""),
+    ("李", "明", ""),
+    (None, None, ""),
 ])
-def test_affiliate_initials(name, expected):
-    assert promo.affiliate_initials(name) == expected
+def test_affiliate_initials(first, last, expected):
+    assert promo.affiliate_initials(first, last) == expected
     promo.normalize_code(promo.generate_code(expected))

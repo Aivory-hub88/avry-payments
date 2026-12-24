@@ -127,8 +127,11 @@ def _clean(value: Optional[str]) -> Optional[str]:
 def _contact(fields: dict) -> dict:
     """Tidy whichever contact fields are given. None of them may be left empty."""
     out = {k: _clean(v) for k, v in fields.items()}
-    if "name" in out and len(out["name"] or "") < 2:
-        raise HTTPException(400, "Affiliate name is required")
+    # The code is built from these letters, so both names must supply them.
+    if "first_name" in out and not promo.affiliate_initials(out["first_name"], "xx"):
+        raise HTTPException(400, "A first name in Latin letters is required")
+    if "last_name" in out and not promo.affiliate_initials("x", out["last_name"]):
+        raise HTTPException(400, "A last name of at least 2 Latin letters is required")
     if "email" in out and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", out["email"] or ""):
         raise HTTPException(400, "A valid email is required")
     if "phone" in out and not 8 <= len(re.sub(r"\D", "", out["phone"] or "")) <= 15:
@@ -138,13 +141,15 @@ def _contact(fields: dict) -> dict:
 
 class AffiliateRequest(BaseModel):
     pin: str = Field(..., pattern=rf"^\d{{{PIN_LENGTH}}}$")
-    name: str = Field(..., max_length=120)
+    first_name: str = Field(..., max_length=60)
+    last_name: str = Field(..., max_length=60)
     email: str = Field(..., max_length=200)
     phone: str = Field(..., max_length=40)
 
 
 class AffiliateUpdate(BaseModel):
-    name: Optional[str] = Field(None, max_length=120)
+    first_name: Optional[str] = Field(None, max_length=60)
+    last_name: Optional[str] = Field(None, max_length=60)
     email: Optional[str] = Field(None, max_length=200)
     phone: Optional[str] = Field(None, max_length=40)
     active: Optional[bool] = None
@@ -195,11 +200,11 @@ async def overview(account: dict = Depends(require_partner)):
 
 @router.post("/affiliates")
 async def create_affiliate(req: AffiliateRequest, account: dict = Depends(require_partner)):
-    contact = _contact({"name": req.name, "email": req.email, "phone": req.phone})
+    contact = _contact(req.model_dump(exclude={"pin"}))
     try:
         pin_id = partner_repo.check_pin(account["company_name"], req.pin)
         affiliate_id = partner_repo.create_affiliate(
-            pin_id, account, contact["name"], contact["email"], contact["phone"]
+            pin_id, account, **contact
         )
     except PartnerError as e:
         raise _http(e)

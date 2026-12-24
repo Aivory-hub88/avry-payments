@@ -264,6 +264,10 @@ CREATE TABLE IF NOT EXISTS billing.partner_affiliates (
     created_by_email    TEXT,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- `name` is always "first last"; codes take their prefix from the two parts.
+ALTER TABLE billing.partner_affiliates
+    ADD COLUMN IF NOT EXISTS first_name TEXT,
+    ADD COLUMN IF NOT EXISTS last_name  TEXT;
 CREATE INDEX IF NOT EXISTS partner_affiliates_company_idx
     ON billing.partner_affiliates (lower(company_name));
 
