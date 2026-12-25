@@ -93,8 +93,8 @@ def test_wallet_topups_are_never_discountable():
 
 def test_resolve_charge_applies_discount():
     usd, idr = pricing.resolve_charge("business", 9.9)
-    assert usd == 40.1
-    assert idr == round(40.1 * 16000)
+    assert usd == 65.1
+    assert idr == round(65.1 * 16000)
 
 
 @pytest.mark.parametrize("product", ["ai_snapshot", "ai_blueprint", "ai_diagnostic"])
@@ -149,17 +149,17 @@ def test_affiliate_prefix_yields_valid_codes():
 
 def test_annual_operating_plan_prices():
     assert pricing.resolve_price_usd("operational_annual") == 162.0
-    assert pricing.resolve_price_usd("business_annual") == 540.0
+    assert pricing.resolve_price_usd("business_annual") == 810.0
     assert pricing.product_name("business_annual") == "Business Plan (Annual)"
     assert "operational_annual" in pricing.public_catalogue()
 
 
 def test_promo_stacks_on_the_annual_discount():
-    # 20% off the discounted $540, not off twelve monthly prices ($600).
+    # 20% off the discounted $810, not off twelve monthly prices ($900).
     list_usd = pricing.resolve_price_usd("business_annual")
     discount = promo.evaluate(_promo(), "business_annual", list_usd, FRESH, NOW)
-    assert discount == 108.0
-    assert pricing.resolve_charge("business_annual", discount)[0] == 432.0
+    assert discount == 162.0
+    assert pricing.resolve_charge("business_annual", discount)[0] == 648.0
 
 
 def test_promo_can_target_annual_plans_only():

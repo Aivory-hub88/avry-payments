@@ -28,7 +28,7 @@ class UnknownProduct(ValueError):
 #
 # Subscription ids follow the 2026 tier rebrand and are the SAME strings the
 # pricing page publishes and the identity service stores as a user's tier:
-# `operational` ($15) and `business` ($50). The pre-rebrand ids
+# `operational` ($15) and `business` ($75). The pre-rebrand ids
 # (foundation / pro / acceleration / intelligence) survive only as read
 # aliases below, so historical orders stay resolvable.
 #
@@ -44,7 +44,7 @@ FIXED_PRICES_USD: Dict[str, float] = {
     # Same three deliverables with 1 month of Operational instead of Business.
     "ai_starter": 79,
     "operational": 15,
-    "business": 50,
+    "business": 75,
 }
 
 # One-off products that were sold on their own before the two packages replaced
