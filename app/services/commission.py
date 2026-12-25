@@ -80,7 +80,7 @@ def plan_months(product: str) -> Optional[int]:
     key = pricing.canonical_product(product)
     if key in pricing.ANNUAL_PRODUCTS:
         return 12
-    if key in ("operational", "business", pricing.MAIL_ASSISTANT_PRODUCT):
+    if key in ("operational", "business", pricing.MAIL_ASSISTANT_PRODUCT) or pricing.is_suite_product(key):
         return 1
     if pricing.is_mail_product(key):
         return 12
@@ -88,8 +88,11 @@ def plan_months(product: str) -> Optional[int]:
 
 
 def _plan_family(product: str) -> str:
-    """Moving between Operational and Business continues the same plan."""
+    """Moving between Operational and Business continues the same plan, and so
+    does a Suite team that changes size."""
     key = pricing.canonical_product(product)
+    if pricing.is_suite_product(key):
+        return "suite"
     return key if pricing.is_mail_product(key) else "operating_plan"
 
 

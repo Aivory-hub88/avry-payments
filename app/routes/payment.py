@@ -706,6 +706,7 @@ async def confirm_payment(
     # order's own owner (or an admin) gets this far.
     order = {
         "product": record.get("product"),
+        "product": record.get("product"),
         "product_name": pricing.product_name(record.get("product") or ""),
         "amount_idr": record.get("amount_idr"),
         "amount_usd": record.get("amount"),

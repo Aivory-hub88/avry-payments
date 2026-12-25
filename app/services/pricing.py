@@ -112,6 +112,17 @@ FIXED_PRICES_USD.update({
     MAIL_ASSISTANT_PRODUCT: 5.0,
 })
 
+# Aivory Suite: one monthly price per team, keyed by how many people it is for.
+# Mail is not part of it. avry-backend turns these ids into a plan on the Suite
+# server (`SUITE_PRODUCTS` in routes/entitlements.py, which repeats the prices);
+# the website shows them from src/lib/pricing.ts. Change all three together.
+SUITE_PLAN_PEOPLE: Dict[str, int] = {
+    "suite_5": 5,
+    "suite_10": 10,
+    "suite_15": 15,
+}
+FIXED_PRICES_USD.update({"suite_5": 10.0, "suite_10": 19.0, "suite_15": 29.0})
+
 # Credit top-up packs, in USD, keyed by the credits granted.
 #
 # A credit is $0.00269 of LLM spend (CREDIT_COST_USD in avry-backend's
@@ -178,7 +189,13 @@ PRODUCT_NAMES: Dict[str, str] = {
     "mail_extra_10": "Aivory Mail +10 mailboxes (Annual)",
     "mail_storage_50": "Aivory Mail +50 GB storage (Annual)",
     "mail_assistant": "Aivory Mail Assistant (Monthly)",
+    **{key: f"Aivory Suite (Monthly, up to {n} people)" for key, n in SUITE_PLAN_PEOPLE.items()},
 }
+
+
+def is_suite_product(product: str) -> bool:
+    """Whether `product` is one of the Aivory Suite team plans."""
+    return canonical_product(product) in SUITE_PLAN_PEOPLE
 
 
 def is_mail_product(product: str) -> bool:
