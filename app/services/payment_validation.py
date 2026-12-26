@@ -224,10 +224,10 @@ class PaymentValidationService:
                 payment_required=True
             )
         
-        # Aivory Mail SKUs: access means a settled order for that exact SKU.
-        # Quota and expiry live in avry-backend / avry-mail, not here; this only
+        # Aivory Mail and Suite SKUs: access means a settled order for that exact SKU.
+        # Quota and expiry live in avry-backend and the app itself, not here; this only
         # answers "has this user paid for it".
-        if pricing.is_mail_product(product):
+        if pricing.is_mail_product(product) or pricing.is_suite_product(product):
             user_mail = next(
                 (p for p in payments
                  if p.get("user_id") == user_id
