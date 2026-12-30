@@ -76,7 +76,7 @@ for _annual, _monthly in ANNUAL_PRODUCTS.items():
         2,
     )
 
-# Aivory Mail. Prices come from the Mail business plan: $15 per year buys a
+# Aivory Mail. Prices come from the Mail business plan: $35 per year buys a
 # tenant with MAIL_BASE_MAILBOXES mailboxes, and mailboxes are topped up per
 # year in bundles of 1 / 5 / 10. The assistant is one $5/month subscription for
 # the whole team (not per mailbox).
@@ -102,9 +102,9 @@ MAIL_STORAGE_PACKS: Dict[str, int] = {
 }
 MAIL_ASSISTANT_PRODUCT = "mail_assistant"
 FIXED_PRICES_USD.update({
-    "mail_annual_5": 7.0,
-    "mail_annual_10": 11.0,
-    MAIL_ANNUAL_PRODUCT: 15.0,
+    "mail_annual_5": 15.0,
+    "mail_annual_10": 25.0,
+    MAIL_ANNUAL_PRODUCT: 35.0,
     "mail_extra_1": 1.0,
     "mail_extra_5": 5.0,
     "mail_extra_10": 9.0,
