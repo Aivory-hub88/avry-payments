@@ -80,7 +80,7 @@ def plan_months(product: str) -> Optional[int]:
     key = pricing.canonical_product(product)
     if key in pricing.ANNUAL_PRODUCTS:
         return 12
-    if key in ("operational", "business", pricing.MAIL_ASSISTANT_PRODUCT) or pricing.is_suite_product(key):
+    if key in ("operational", "business", pricing.MAIL_ASSISTANT_PRODUCT) or pricing.is_suite_product(key) or pricing.is_compass_product(key) or pricing.is_drive_storage_product(key):
         return 1
     if pricing.is_mail_product(key):
         return 12
@@ -93,6 +93,10 @@ def _plan_family(product: str) -> str:
     key = pricing.canonical_product(product)
     if pricing.is_suite_product(key):
         return "suite"
+    if pricing.is_compass_product(key):
+        return "compass"
+    if pricing.is_drive_storage_product(key):
+        return "drive_storage"
     return key if pricing.is_mail_product(key) else "operating_plan"
 
 

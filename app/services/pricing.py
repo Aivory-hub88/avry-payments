@@ -123,6 +123,30 @@ SUITE_PLAN_PEOPLE: Dict[str, int] = {
 }
 FIXED_PRICES_USD.update({"suite_5": 10.0, "suite_10": 19.0, "suite_15": 29.0})
 
+# Aivory Compass: monthly BI & live streaming chat plans. Keep in step with
+# COMPASS_PRODUCTS in avry-backend routes/entitlements.py and src/lib/pricing.ts.
+COMPASS_PLAN_COMPANIES: Dict[str, int] = {
+    "compass_starter": 1,
+    "compass_growth": 3,
+    "compass_team": 10,
+}
+FIXED_PRICES_USD.update({"compass_starter": 19.0, "compass_growth": 39.0, "compass_team": 69.0})
+
+# Aivory Drive extra storage add-ons (monthly, Backblaze B2 EU Central).
+# Keep in step with DRIVE_STORAGE_PRODUCTS in avry-backend entitlements.py and src/lib/pricing.ts.
+DRIVE_STORAGE_GB: Dict[str, int] = {
+    "drive_storage_200": 200,
+    "drive_storage_500": 500,
+    "drive_storage_1000": 1000,
+    "drive_storage_2000": 2000,
+}
+FIXED_PRICES_USD.update({
+    "drive_storage_200": 3.0,
+    "drive_storage_500": 6.0,
+    "drive_storage_1000": 10.0,
+    "drive_storage_2000": 18.0,
+})
+
 # Credit top-up packs, in USD, keyed by the credits granted.
 #
 # A credit is $0.00269 of LLM spend (CREDIT_COST_USD in avry-backend's
@@ -190,12 +214,29 @@ PRODUCT_NAMES: Dict[str, str] = {
     "mail_storage_50": "Aivory Mail +50 GB storage (Annual)",
     "mail_assistant": "Aivory Mail Assistant (Monthly)",
     **{key: f"Aivory Suite (Monthly, up to {n} people)" for key, n in SUITE_PLAN_PEOPLE.items()},
+    "compass_starter": "Aivory Compass Starter (Monthly, 1 company)",
+    "compass_growth": "Aivory Compass Growth (Monthly, up to 3 companies)",
+    "compass_team": "Aivory Compass Team (Monthly, up to 10 companies)",
+    "drive_storage_200": "Aivory Drive +200 GB (Monthly)",
+    "drive_storage_500": "Aivory Drive +500 GB (Monthly)",
+    "drive_storage_1000": "Aivory Drive +1 TB (Monthly)",
+    "drive_storage_2000": "Aivory Drive +2 TB (Monthly)",
 }
 
 
 def is_suite_product(product: str) -> bool:
     """Whether `product` is one of the Aivory Suite team plans."""
     return canonical_product(product) in SUITE_PLAN_PEOPLE
+
+
+def is_compass_product(product: str) -> bool:
+    """Whether `product` is one of the Aivory Compass plans."""
+    return canonical_product(product) in COMPASS_PLAN_COMPANIES
+
+
+def is_drive_storage_product(product: str) -> bool:
+    """Whether `product` is an Aivory Drive extra storage add-on."""
+    return canonical_product(product) in DRIVE_STORAGE_GB
 
 
 def is_mail_product(product: str) -> bool:
